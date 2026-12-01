@@ -8,22 +8,23 @@ seguem 0.x.y: **x** sobe em mudanças relevantes, **y** em ajustes e consertos m
 
 ## [Não lançado]
 
+## [0.7.1] — 2026-12-01
+
 ### Corrigido
-- Depois de a internet cair ou o PC voltar da suspensão, às vezes você e seus amigos
-  paravam de se ver online até alguém fechar e abrir o app. Agora o familiashare percebe
-  e reconecta sozinho em alguns segundos.
-- Quando a conexão caía, às vezes você ficava um ou dois minutos offline para todo mundo
-  (sem ver os amigos nem quem estava transmitindo na sala), mesmo fechando e abrindo o
-  app. Agora a volta é imediata.
-- Uma foto de perfil grande podia derrubar a sua conexão quando um amigo a pedia. A foto
-  agora é reduzida para caber; se a sua for grande demais, o app avisa para escolher de
-  novo.
-- Um amigo que abria uma versão antiga do app e depois voltava para a nova podia sumir
-  para você de vez (com o aviso "Alguém tentou se passar por…"), e só voltava desfazendo e
-  refazendo a amizade. Agora ele continua aparecendo normalmente.
+- Se a internet cair ou o PC voltar da suspensão, você e seus amigos voltam a se ver
+  online sozinhos em poucos segundos. Quando a conexão caía, às vezes você ficava um ou
+  dois minutos offline para todo mundo, mesmo fechando e abrindo o app. Nesse tempo
+  ninguém via você online nem quem estava transmitindo na sala. Agora, idealmente, tudo
+  deve voltar a funcionar em no máximo 10 segundos.
+- Um amigo que abria uma versão antiga do familiashare e depois voltava para a nova podia
+  sumir da sua lista de vez. Agora ele continua aparecendo normalmente.
+- Uma foto de perfil grande podia derrubar a sua conexão toda vez que um amigo tentava
+  vê-la. Ao escolher uma foto em Configurações, ela agora é reduzida até caber. Se a foto
+  que você já tem for grande demais, o app avisa para escolher de novo.
 
 ### Alterado
-- O arquivo de log guarda só a última semana e não passa de 512 KB.
+- O arquivo de log (em Configurações → Geral → Abrir pasta dos logs) agora guarda só a
+  última semana.
 
 ## [0.7.0] — 2026-11-24
 
@@ -144,7 +145,8 @@ seguem 0.x.y: **x** sobe em mudanças relevantes, **y** em ajustes e consertos m
 - Excluir áudio de certos apps na transmissão (ex.: Discord, para evitar eco).
 - Atualização automática.
 
-[Não lançado]: https://github.com/vitorbatalha/familiashare/compare/v0.7.0...HEAD
+[Não lançado]: https://github.com/vitorbatalha/familiashare/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/vitorbatalha/familiashare/releases/tag/v0.7.1
 [0.7.0]: https://github.com/vitorbatalha/familiashare/releases/tag/v0.7.0
 [0.6.1]: https://github.com/vitorbatalha/familiashare/releases/tag/v0.6.1
 [0.6.0]: https://github.com/vitorbatalha/familiashare/releases/tag/v0.6.0
