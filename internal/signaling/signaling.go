@@ -150,16 +150,26 @@ func verify(kind, src, dst string, p Payload) (key string, ok bool) {
 
 // variáveis (e não constantes) só para os testes poderem encurtar os prazos
 var (
-	server         = defaultServer
-	heartbeatEvery = 5 * time.Second
+	server = defaultServer
+	// heartbeatEvery: a cada batida vai o HEARTBEAT do PeerJS e um ping do WebSocket
+	// (o servidor responde com pong em menos de um segundo).
+	heartbeatEvery = 2 * time.Second
 	// liveTimeout é quanto tempo sem receber nada (mensagem ou pong) até a conexão ser
 	// dada como morta. Sem isso, uma conexão que morreu sem aviso (a rede caiu, o PC
 	// dormiu) continua parecendo aberta: o app não reconecta, os amigos não recebem
-	// nada e esta pessoa some para todos, sem nenhum aviso na tela.
-	liveTimeout = 30 * time.Second
+	// nada e esta pessoa some para todos, sem nenhum aviso na tela. São 5 pings sem
+	// resposta: folga para upload saturado (transmitindo), e um alarme falso custa só
+	// uma reconexão de ~1 s, já que o servidor devolve o código na hora (stableToken).
+	liveTimeout = 10 * time.Second
 	// sleepGap: se o relógio andou bem mais que um intervalo do heartbeat entre duas
 	// batidas, o PC estava suspenso e a conexão quase certamente morreu.
-	sleepGap = 30 * time.Second
+	sleepGap = 15 * time.Second
+	// dialTimeout limita cada tentativa de conectar (handshake e resposta OPEN).
+	dialTimeout = 6 * time.Second
+	// retryEvery é a espera entre tentativas quando o servidor não responde (sem
+	// internet); com o código aberto em outro lugar (ID-TAKEN) espera retryTaken.
+	retryEvery = 2 * time.Second
+	retryTaken = 4 * time.Second
 )
 
 type conn struct {
@@ -202,12 +212,12 @@ func stableToken(key ed25519.PrivateKey) string {
 
 func dial(id, token string) (*conn, error) {
 	url := fmt.Sprintf("%s?key=peerjs&id=%s&token=%s&version=1.5.4", server, id, token)
-	d := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
+	d := websocket.Dialer{HandshakeTimeout: dialTimeout}
 	ws, _, err := d.Dial(url, nil)
 	if err != nil {
 		return nil, err
 	}
-	ws.SetReadDeadline(time.Now().Add(10 * time.Second))
+	ws.SetReadDeadline(time.Now().Add(dialTimeout))
 	var first wireMsg
 	if err := ws.ReadJSON(&first); err != nil {
 		ws.Close()
@@ -325,13 +335,14 @@ func (n *Node) loop() {
 	for {
 		c, err := dial(Prefix+n.me, n.token)
 		if err != nil {
-			st := "sem conexão com o servidor · tentando…"
+			st, wait := "sem conexão com o servidor · tentando…", retryEvery
 			if errors.Is(err, errIDTaken) {
 				st = "seu código já está aberto em outro lugar (ou o app acabou de fechar) · tentando…"
+				wait = retryTaken
 			}
 			fails.add(err)
 			n.setStatus(st)
-			time.Sleep(4 * time.Second)
+			time.Sleep(wait)
 			continue
 		}
 		log.Printf("sinalização: conectado%s", fails.summary())
@@ -353,11 +364,11 @@ func (n *Node) loop() {
 			// token só dele: recebe ID-TAKEN enquanto o outro estiver aberto.
 			n.token = randToken(16)
 			n.setStatus("seu código foi aberto em outro lugar · tentando…")
-			time.Sleep(4 * time.Second)
+			time.Sleep(retryTaken)
 			continue
 		}
 		n.setStatus("reconectando…")
-		time.Sleep(time.Second)
+		time.Sleep(500 * time.Millisecond)
 	}
 }
 

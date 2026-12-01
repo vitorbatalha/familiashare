@@ -117,9 +117,9 @@ PeerJS oficial enviaria. Por isso toda mensagem imita uma "media connection" do 
 
 Outras regras do servidor:
 
-- O cliente manda `HEARTBEAT` a cada poucos segundos, senão a conexão cai. O servidor não
+- O cliente manda `HEARTBEAT` a cada **2 s** (o cliente oficial usa 5 s), senão a conexão cai. O servidor não
   responde o `HEARTBEAT`; para saber se a conexão está viva, o app manda junto um *ping* do
-  WebSocket (o servidor responde *pong*) e reconecta se passar **30 s** sem receber nada.
+  WebSocket (o servidor responde *pong*) e reconecta se passar **10 s** sem receber nada. Sem internet, tenta de novo a cada **2 s**.
 - `LEAVE` sem payload derruba a conexão — não use.
 - Quando o destino não está conectado, o servidor responde **`EXPIRE`** com `src` = o
   destino. O app trata isso como "essa pessoa está offline".
