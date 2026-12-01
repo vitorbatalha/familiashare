@@ -1,9 +1,9 @@
 // Package applog é o log do app em disco (%LOCALAPPDATA%\familiashare\familiashare.log),
 // pensado para diagnosticar problemas de quem usa:
 //
-//   - persiste entre aberturas do app, mas com tamanho limitado: ao passar de Max, o
-//     arquivo vira familiashare.anterior.log (substituindo o anterior), então os dois
-//     juntos nunca passam de 2×Max;
+//   - persiste entre aberturas do app, mas guarda só a última semana (Keep) e nunca
+//     passa de Max: ao abrir, uma vez por dia e quando chega no limite, as linhas
+//     antigas saem do começo do arquivo;
 //   - tudo que é escrito passa por Scrub, que tira dados pessoais (pasta do usuário,
 //     nome do usuário e do PC, endereços IP e o que for registrado com Redact).
 //
@@ -12,37 +12,61 @@
 package applog
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 )
 
-// Max é o tamanho de cada arquivo de log.
-const Max = 512 << 10
+const (
+	// Max é o tamanho máximo do arquivo de log.
+	Max = 512 << 10
+	// Keep é por quanto tempo uma linha fica no log.
+	Keep = 7 * 24 * time.Hour
+	// stamp é o começo de cada linha, escrito pelo pacote log (log.LstdFlags).
+	stamp = "2006/01/02 15:04:05"
+)
 
 // Writer é um io.Writer para log.SetOutput.
 type Writer struct {
-	mu      sync.Mutex
-	path    string
-	f       *os.File
-	size    int64
-	max     int64
-	secrets []string
+	mu       sync.Mutex
+	path     string
+	f        *os.File
+	size     int64
+	max      int64
+	nextTrim time.Time
+	secrets  []string
+	now      func() time.Time // relógio (trocado nos testes)
 }
 
-// Open abre (ou cria) o log em path, acrescentando ao que já existe.
+// Open abre (ou cria) o log em path, acrescentando ao que já existe depois de tirar
+// as linhas com mais de uma semana.
 func Open(path string, max int64) (*Writer, error) {
-	w := &Writer{path: path, max: max, secrets: defaultSecrets()}
-	if err := w.open(); err != nil {
+	w := &Writer{path: path, max: max, secrets: defaultSecrets(), now: time.Now}
+	os.Remove(Previous(path)) // familiashare.anterior.log das versões até a 0.7.0
+	if err := w.trimAndOpen(); err != nil {
 		return nil, err
 	}
 	return w, nil
 }
 
-func (w *Writer) open() error {
+// trimAndOpen reescreve o arquivo só com as linhas recentes e o abre para acrescentar.
+func (w *Writer) trimAndOpen() error {
+	now := w.now().Round(0) // relógio de parede, não o monotônico
+	if b, err := os.ReadFile(w.path); err == nil {
+		// fica abaixo de 3/4 do limite, para não reescrever o arquivo a cada linha nova
+		if t := Trim(b, now.Add(-Keep), w.max*3/4); len(t) < len(b) {
+			tmp := w.path + ".tmp"
+			if os.WriteFile(tmp, t, 0o644) == nil {
+				os.Rename(tmp, w.path)
+			}
+		}
+	}
+	w.nextTrim = now.Add(24 * time.Hour)
 	f, err := os.OpenFile(w.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err
@@ -52,7 +76,43 @@ func (w *Writer) open() error {
 	return nil
 }
 
-// Previous é o caminho do arquivo anterior (rotacionado).
+// Trim devolve as linhas de b escritas a partir de since, com no máximo limit bytes
+// (as mais recentes). Linhas sem data (continuação da anterior) seguem a linha de cima.
+func Trim(b []byte, since time.Time, limit int64) []byte {
+	start, keep := 0, false
+	for i := 0; i < len(b); {
+		end := bytes.IndexByte(b[i:], '\n')
+		if end < 0 {
+			end = len(b)
+		} else {
+			end += i + 1
+		}
+		line := b[i:end]
+		if len(line) >= len(stamp) {
+			if t, err := time.ParseInLocation(stamp, string(line[:len(stamp)]), time.Local); err == nil {
+				keep = !t.Before(since.Truncate(time.Second))
+			}
+		}
+		if !keep {
+			start = end
+		} else {
+			break
+		}
+		i = end
+	}
+	b = b[start:]
+	if int64(len(b)) > limit {
+		cut := len(b) - int(limit)
+		if nl := bytes.IndexByte(b[cut:], '\n'); nl >= 0 {
+			b = b[cut+nl+1:]
+		} else {
+			b = nil
+		}
+	}
+	return b
+}
+
+// Previous é o caminho do arquivo anterior (rotacionado), usado por TrimFile.
 func Previous(path string) string {
 	ext := filepath.Ext(path)
 	return strings.TrimSuffix(path, ext) + ".anterior" + ext
@@ -62,11 +122,9 @@ func (w *Writer) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	b := []byte(Scrub(string(p), w.secrets))
-	if w.size+int64(len(b)) > w.max && w.size > 0 {
+	if (w.size+int64(len(b)) > w.max && w.size > 0) || w.now().Round(0).After(w.nextTrim) {
 		w.f.Close()
-		os.Remove(Previous(w.path))
-		os.Rename(w.path, Previous(w.path))
-		if err := w.open(); err != nil {
+		if err := w.trimAndOpen(); err != nil {
 			return 0, err
 		}
 	}

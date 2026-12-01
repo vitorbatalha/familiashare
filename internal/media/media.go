@@ -28,8 +28,12 @@ import (
 const (
 	MaxThemeBytes  = 8 << 20
 	MaxThemeSide   = 4096
-	MaxAvatarBytes = 24 << 10
-	MaxAvatarSide  = 256
+	MaxAvatarBytes = 24 << 10 // foto recebida de um amigo (versões até a 0.7.0 aceitavam até isso)
+	// MaxMyAvatarBytes é o limite da minha foto, a que este app envia. O servidor público do
+	// PeerJS derruba quem manda uma mensagem de mais de ~20 KB, e a foto vai em base64
+	// (+33%) com o resto da mensagem: 13 KB de JPEG dão uns 18 KB.
+	MaxMyAvatarBytes = 13 << 10
+	MaxAvatarSide    = 256
 )
 
 // Hash é o identificador de uma imagem: os 16 primeiros hexadecimais do SHA-256.
@@ -139,7 +143,7 @@ func (s *Store) RemoveTheme(theme, slot string) {
 
 // SaveMine guarda a minha foto e apaga a anterior.
 func (s *Store) SaveMine(b []byte) (string, error) {
-	if err := CheckJPEG(b, MaxAvatarBytes, MaxAvatarSide); err != nil {
+	if err := CheckJPEG(b, MaxMyAvatarBytes, MaxAvatarSide); err != nil {
 		return "", err
 	}
 	h := Hash(b)

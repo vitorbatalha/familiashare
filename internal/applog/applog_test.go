@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestScrub(t *testing.T) {
@@ -27,35 +28,63 @@ func TestScrub(t *testing.T) {
 	}
 }
 
-func TestRotation(t *testing.T) {
+func day(d int) string {
+	return time.Date(2026, 11, d, 10, 0, 0, 0, time.Local).Format(stamp)
+}
+
+func TestTrimKeepsLastWeek(t *testing.T) {
+	in := day(20) + " velha\n" +
+		"  continuação da velha\n" +
+		day(24) + " recente\n" +
+		"  continuação da recente\n" +
+		day(30) + " nova\n"
+	since := time.Date(2026, 11, 23, 10, 0, 0, 0, time.Local)
+	want := day(24) + " recente\n  continuação da recente\n" + day(30) + " nova\n"
+	if got := string(Trim([]byte(in), since, 1<<20)); got != want {
+		t.Errorf("Trim =\n%s\nquero\n%s", got, want)
+	}
+	// limite de tamanho: ficam as linhas mais recentes, inteiras
+	if got := string(Trim([]byte(in), since, 40)); got != day(30)+" nova\n" {
+		t.Errorf("Trim com limite = %q", got)
+	}
+}
+
+func TestWriterLimits(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "x.log")
-	w, err := Open(path, 100)
+	old := day(1) + " de um mês atrás\n"
+	os.WriteFile(path, []byte(old+day(28)+" da semana\n"), 0o644)
+	os.WriteFile(Previous(path), []byte("arquivo das versões antigas"), 0o644)
+
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.Local)
+	w, err := Open(path, 200)
 	if err != nil {
 		t.Fatal(err)
 	}
-	line := strings.Repeat("a", 39) + "\n" // 40 bytes
-	for i := 0; i < 7; i++ {
-		w.Write([]byte(line))
-	}
+	w.now = func() time.Time { return now }
 	w.Close()
-	cur, _ := os.ReadFile(path)
-	prev, _ := os.ReadFile(Previous(path))
-	if len(cur) > 100 || len(prev) > 100 {
-		t.Errorf("arquivos passaram do limite: atual %d, anterior %d", len(cur), len(prev))
+	w, _ = Open(path, 200) // de novo, agora com o relógio do teste desde o começo
+	w.now = func() time.Time { return now }
+	b, _ := os.ReadFile(path)
+	if strings.Contains(string(b), "mês atrás") || !strings.Contains(string(b), "da semana") {
+		t.Errorf("ao abrir deveria sobrar só a última semana: %q", b)
 	}
-	if len(cur)+len(prev) < 100 { // sempre sobra pelo menos um arquivo cheio de linhas recentes
-		t.Errorf("rotação perdeu linhas recentes demais: atual %d, anterior %d", len(cur), len(prev))
-	}
-	if Previous(path) != filepath.Join(filepath.Dir(path), "x.anterior.log") {
-		t.Errorf("Previous = %s", Previous(path))
+	if _, err := os.Stat(Previous(path)); !os.IsNotExist(err) {
+		t.Error("o .anterior das versões antigas deveria ter sido apagado")
 	}
 
-	// reabrir continua acrescentando, sem apagar
-	w, _ = Open(path, 100)
-	w.Write([]byte("b\n"))
+	// passando do limite, as linhas mais antigas saem e o arquivo nunca passa de max
+	for i := 0; i < 20; i++ {
+		w.Write([]byte(now.Format(stamp) + " " + strings.Repeat("a", 19) + "\n")) // 40 bytes
+		if st, _ := os.Stat(path); st.Size() > 200 {
+			t.Fatalf("log com %d bytes, limite 200", st.Size())
+		}
+	}
+	// uma semana e um dia depois, as linhas de hoje saem na próxima escrita
+	now = now.Add(8 * 24 * time.Hour)
+	w.Write([]byte(now.Format(stamp) + " depois\n"))
 	w.Close()
-	if b, _ := os.ReadFile(path); !strings.HasSuffix(string(b), "b\n") || len(b) <= 2 {
-		t.Errorf("reabrir apagou o log: %q", b)
+	if b, _ := os.ReadFile(path); string(b) != now.Format(stamp)+" depois\n" {
+		t.Errorf("deveria ter sobrado só a linha nova: %q", b)
 	}
 }
 

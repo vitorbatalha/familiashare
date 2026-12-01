@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -487,7 +488,7 @@ func hasNotice(p *person, part string) func() bool {
 	}
 }
 
-func TestFriendKeysArePinned(t *testing.T) {
+func TestFriendKeysAreStored(t *testing.T) {
 	b := newBus()
 	ana, beto := join(b, "Ana", "anaaaaaa"), join(b, "Beto", "betoooo2")
 	befriend(t, ana, beto)
@@ -496,42 +497,39 @@ func TestFriendKeysArePinned(t *testing.T) {
 	})
 }
 
-func TestImpostorWithFriendCodeIsIgnored(t *testing.T) {
+// Um amigo que perdeu a chave (ex.: abriu a 0.6.1 depois da 0.7.0, que apaga a chave do
+// config.json, e voltou para a 0.7.0 com chave nova) continua funcionando: a chave nova
+// é aceita sozinha e substitui a guardada. Por enquanto o app não barra impostores.
+func TestFriendNewKeyIsTrustedAutomatically(t *testing.T) {
 	b := newBus()
 	ana, beto := join(b, "Ana", "anaaaaaa"), join(b, "Beto", "betoooo2")
 	befriend(t, ana, beto)
-	eventually(t, "Ana guarda a chave do Beto", func() bool { return friendKey(ana, beto.code) != "" })
+	eventually(t, "Ana guarda a chave do Beto", func() bool { return friendKey(ana, beto.code) == pubKey(beto.cfg) })
 	ana.CreateRoom(true)
 
-	// Beto fecha o app; alguém pega o código dele no servidor, com outra chave
+	// Beto volta com o mesmo código e outra chave
 	b.disconnect(beto.code)
-	fake := config.Config{Name: "Beto", MyCode: beto.code}
-	fake.Normalize()
-	impostor := joinWith(b, fake, pubKey(fake))
-
-	impostor.Join(ana.code)                    // sala pública: amigo entra direto
-	impostor.net.Send(ana.code, "fr-del", nil) // e tenta desfazer a amizade
-	impostor.net.Send(ana.code, "watch", nil)
-	eventually(t, "Ana é avisada", hasNotice(ana, "se passar por Beto"))
-	time.Sleep(50 * time.Millisecond)
-	if roomMembers(ana) != 1 {
-		t.Error("o impostor não pode entrar na sala da Ana")
+	nova := beto.cfg
+	nova.Key = ""
+	nova.Normalize()
+	if pubKey(nova) == pubKey(beto.cfg) {
+		t.Fatal("o teste precisa de uma chave diferente")
 	}
-	if len(ana.State().Friends) != 1 {
-		t.Error("o impostor não pode desfazer a amizade")
-	}
-	if len(ana.host.watched) != 0 {
-		t.Error("o impostor não pode assistir")
-	}
-
-	// o Beto de verdade volta e tudo funciona
-	b.disconnect(beto.code)
-	beto2 := joinWith(b, beto.cfg, pubKey(beto.cfg))
+	beto2 := joinWith(b, nova, pubKey(nova))
 	beto2.Join(ana.code)
-	eventually(t, "Beto de verdade entra na sala", func() bool { return roomMembers(ana) == 2 })
+	eventually(t, "Beto entra na sala com a chave nova", func() bool { return roomMembers(ana) == 2 && roomMembers(beto2) == 2 })
+	eventually(t, "Ana guarda a chave nova", func() bool { return friendKey(ana, beto.code) == pubKey(nova) })
+	if len(ana.State().Friends) != 1 {
+		t.Error("a amizade deveria continuar")
+	}
+	for _, n := range ana.State().Notices {
+		if strings.Contains(n, "se passar") {
+			t.Errorf("chave nova não deveria gerar aviso de impostor: %q", n)
+		}
+	}
 }
 
-func TestOldVersionFriendWorksUntilItSigns(t *testing.T) {
+func TestOldVersionFriendKeepsWorking(t *testing.T) {
 	b := newBus()
 	ana, beto := join(b, "Ana", "anaaaaaa"), joinOld(b, "Beto", "betoooo2")
 	befriend(t, ana, beto) // Beto ainda está na 0.6.1
@@ -544,19 +542,19 @@ func TestOldVersionFriendWorksUntilItSigns(t *testing.T) {
 	beto.Leave()
 	eventually(t, "Beto sai", func() bool { return roomMembers(ana) == 1 })
 
-	// Beto atualiza: a primeira mensagem assinada fixa a chave
+	// Beto atualiza: a mensagem assinada guarda a chave
 	b.disconnect(beto.code)
 	beto2 := joinWith(b, beto.cfg, pubKey(beto.cfg))
 	beto2.pingAll()
-	eventually(t, "Ana guarda a chave nova", func() bool { return friendKey(ana, beto.code) == pubKey(beto.cfg) })
+	eventually(t, "Ana guarda a chave", func() bool { return friendKey(ana, beto.code) == pubKey(beto.cfg) })
 
-	// depois disso, mensagem sem assinatura com o código do Beto não vale mais
+	// Beto volta para a 0.6.1 (sem assinatura): continua entrando, e a chave fica guardada
 	b.disconnect(beto.code)
 	old := joinWith(b, beto.cfg, "")
 	old.Join(ana.code)
-	eventually(t, "Ana é avisada", hasNotice(ana, "se passar por Beto"))
-	if roomMembers(ana) != 1 {
-		t.Error("depois de guardar a chave, mensagem sem assinatura é recusada")
+	eventually(t, "versão antiga entra de novo", func() bool { return roomMembers(ana) == 2 })
+	if friendKey(ana, beto.code) != pubKey(beto.cfg) {
+		t.Error("mensagem sem assinatura não deveria apagar a chave guardada")
 	}
 }
 
@@ -720,5 +718,20 @@ func TestAvatarNotSentToStrangers(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	if dani.av.AvatarHash(beto.code) != "" {
 		t.Error("a foto não pode ir para quem não é amigo nem está na sala")
+	}
+}
+
+// Foto grande demais (a 0.7.0 aceitava até 24 KB) não é enviada: o servidor público
+// derrubaria a conexão de quem manda. A pessoa é avisada para escolher de novo.
+func TestAvatarTooBigIsNotSent(t *testing.T) {
+	b := newBus()
+	ana, beto := join(b, "Ana", "anaaaaaa"), join(b, "Beto", "betoooo2")
+	befriend(t, ana, beto)
+	setPhoto(beto, make([]byte, media.MaxMyAvatarBytes+1))
+	eventually(t, "Beto é avisado", func() bool {
+		return slices.ContainsFunc(beto.State().Notices, func(s string) bool { return strings.Contains(s, "grande demais") })
+	})
+	if ana.av.AvatarHash(beto.code) != "" {
+		t.Error("a foto grande não deveria ter sido enviada")
 	}
 }
