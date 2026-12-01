@@ -1148,7 +1148,9 @@ const NEWS_VIS = {
   themes: `<div style="display:grid;grid-template-columns:repeat(3,22px);gap:4px">${['#ff8a5c', '#7c5cff', '#3fc1c9', '#e5484d', '#3dd68c'].map(c => `<span style="width:22px;height:22px;border-radius:50%;background:${c}"></span>`).join('')}<span style="width:22px;height:22px;border-radius:50%;border:1px dashed var(--mute)"></span></div>`,
   images: `<svg width="104" height="78" viewBox="0 0 104 78" aria-hidden="true" style="display:block"><defs><linearGradient id="nvs" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2b1d4f"/><stop offset=".6" stop-color="#c2556b"/><stop offset="1" stop-color="#f3a35c"/></linearGradient></defs><rect width="104" height="78" fill="url(#nvs)"/><circle cx="76" cy="46" r="11" fill="#ffd28a"/><path d="M0 58 L24 42 L44 54 L66 36 L86 52 L104 44 L104 78 L0 78Z" fill="#5a2a4f"/><rect x="8" y="6" width="40" height="66" rx="5" fill="#140a18" fill-opacity=".6"/></svg>`,
   avatar: `<div style="display:flex"><span class="av on" style="width:34px;height:34px;background:#c2556b;box-shadow:0 0 0 2px var(--foot),0 0 0 4px var(--green)">B</span><span class="av live" style="width:34px;height:34px;margin-left:-4px;background:#3fc1c9;color:#06222b;box-shadow:0 0 0 2px var(--foot),0 0 0 4px var(--red);animation:none">C</span></div>`,
-  volume: `<div style="display:grid;gap:8px;width:80px"><div style="display:flex;align-items:center;gap:6px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M11 5L6 9H2v6h4l5 4zM15.5 8.5a5 5 0 0 1 0 7"/></svg><span style="flex:1;height:4px;border-radius:2px;background:linear-gradient(90deg,var(--fg) 0 35%,var(--edge) 35%)"></span></div><div class="muted" style="font-size:11px;text-align:center">Caio · 35%</div></div>`
+  volume: `<div style="display:grid;gap:8px;width:80px"><div style="display:flex;align-items:center;gap:6px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M11 5L6 9H2v6h4l5 4zM15.5 8.5a5 5 0 0 1 0 7"/></svg><span style="flex:1;height:4px;border-radius:2px;background:linear-gradient(90deg,var(--fg) 0 35%,var(--edge) 35%)"></span></div><div class="muted" style="font-size:11px;text-align:center">Caio · 35%</div></div>`,
+  reconnect: `<svg width="64" height="54" viewBox="0 0 64 54" fill="none" aria-hidden="true"><path d="M8 22a34 34 0 0 1 48 0" stroke="var(--green)" stroke-width="4" stroke-linecap="round"/><path d="M16 30a22 22 0 0 1 32 0" stroke="var(--green)" stroke-width="4" stroke-linecap="round"/><path d="M24 38a10 10 0 0 1 16 0" stroke="var(--green)" stroke-width="4" stroke-linecap="round"/><circle cx="32" cy="46" r="4" fill="var(--green)"/><circle cx="52" cy="42" r="10" fill="var(--bg)" stroke="var(--edge)"/><path d="M47.5 42a4.5 4.5 0 1 0 1.3-3.2" stroke="var(--fg)" stroke-width="1.8" stroke-linecap="round"/><path d="M48.6 36.2v2.8h2.8" stroke="var(--fg)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  online: `<div style="display:grid;gap:7px;width:84px">${[['A', '#645394', 'Ana'], ['C', '#3fc1c9', 'Caio']].map(([l, c, n]) => `<div style="display:flex;align-items:center;gap:7px"><span class="av on" style="width:22px;height:22px;font-size:11px;background:${c};color:${c === '#3fc1c9' ? '#06222b' : '#fff'};box-shadow:0 0 0 2px var(--foot),0 0 0 3.5px var(--green)">${l}</span><span style="font-size:11px;color:var(--fg2)">${n}</span><span style="margin-left:auto;width:6px;height:6px;border-radius:50%;background:var(--green)"></span></div>`).join('')}</div>`
 };
 const HIGHLIGHTS = {
   '0.7.0': [
@@ -1156,6 +1158,11 @@ const HIGHLIGHTS = {
     ['images', 'Imagem de fundo no tema', 'Coloque uma imagem sua atrás de todo o app, com desfoque e escurecimento.'],
     ['avatar', 'Foto de perfil', 'Seus amigos veem a sua foto na lista e na sala.'],
     ['volume', 'Volume de cada pessoa salvo', 'O volume que você escolhe para cada amigo continua igual ao abrir o app de novo.']
+  ],
+  '0.7.1': [
+    ['reconnect', 'Reconecta sozinho', 'Se a internet cair ou o PC voltar da suspensão, você e seus amigos voltam a se ver online em segundos, sem reabrir o app.'],
+    ['online', 'Ninguém some da lista', 'Um amigo que abriu uma versão antiga do app e depois atualizou continua aparecendo normalmente para você.'],
+    ['avatar', 'Foto de perfil mais leve', 'A foto agora sempre cabe na conexão; se a sua for grande demais, o app avisa para escolher de novo.']
   ]
 };
 const NEWS_LATEST = Object.keys(HIGHLIGHTS).at(-1);
