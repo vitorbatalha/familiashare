@@ -31,7 +31,7 @@ versão saem do GitHub (ver [Lançando uma versão](#lançando-uma-versão)).
 
 O log fica em `%LOCALAPPDATA%\familiashare\familiashare.log` (Configurações → Geral →
 Abrir pasta dos logs) e, se o app fechar sozinho, o motivo vai para `crash.log` na mesma
-pasta. O log persiste entre aberturas, gira em 512 KB (`familiashare.anterior.log`) e
+pasta. O log persiste entre aberturas, guarda só a última semana (no máximo 512 KB) e
 passa por um filtro que tira dados pessoais — mesmo assim, **não registre nomes, códigos
 de amigo, chaves nem endereços** (ver [`internal/applog`](internal/applog/applog.go)). Na
 transmissão, quem assiste aparece como "espectador 1", "espectador 2"…

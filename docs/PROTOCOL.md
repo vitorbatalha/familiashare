@@ -22,6 +22,18 @@ do projeto e **não pode mudar** sem quebrar a comunicação com versões anteri
 Se o servidor responder `ID-TAKEN` (o mesmo código já está conectado, ex.: o app aberto
 duas vezes), o app avisa e tenta de novo.
 
+**Token (depois da 0.7.0).** Na conexão vai também um `token`. O servidor só entrega o ID
+a quem vier com o mesmo token da conexão que ele já tem; com outro, responde `ID-TAKEN`.
+Até a 0.7.0 o token era sorteado a cada conexão, então, quando a conexão caía sem o
+servidor perceber (rede, suspensão, o próprio servidor), ele respondia `ID-TAKEN` por 60 a
+90 s, até dar a conexão velha como morta — e a pessoa ficava offline para todos nesse
+tempo, mesmo reabrindo o app. Agora o token é fixo, derivado da chave privada
+(`stableToken` em [signaling.go](../internal/signaling/signaling.go), um hash que não
+revela a chave): ao reconectar, o servidor passa o ID para a conexão nova na hora e manda
+`ID-TAKEOVER` para a velha. Se um app recebe `ID-TAKEOVER` na conexão em uso, outro app com
+o mesmo `config.json` conectou: ele recua (passa a usar um token sorteado e fica em
+`ID-TAKEN` enquanto o outro estiver aberto), em vez de os dois ficarem se derrubando.
+
 ### Assinatura (depois da 0.6.1)
 
 O servidor entrega o ID `telau-<código>` a **quem conectar primeiro**, sem pedir prova de
@@ -55,21 +67,25 @@ consegue reaproveitá-la com outra pessoa.
 Quem recebe:
 
 - `k`/`s` presentes e a assinatura não confere → descarta a mensagem.
-- Guarda a **primeira chave** vista para cada código (*trust on first use*, como o SSH): a
-  de amigos fica no `config.json` (`friends[].key`), a dos outros fica só em memória.
-  Daí em diante, mensagem com aquele código só vale se vier assinada pela mesma chave. Se
-  não vier, o app ignora a mensagem e avisa "Alguém tentou se passar por Fulano".
-- Mensagem sem `k`/`s` (versões até a 0.6.1) continua valendo enquanto não houver
-  chave guardada para aquele código.
-- Desfazer a amizade apaga a chave guardada. Se um amigo perder o `config.json` e
-  gerar chave nova, basta desfazer e refazer a amizade.
+- **Por enquanto, a chave é aceita automaticamente** (depois da 0.7.0). O app guarda a
+  última chave vista para cada código — a de amigos no `config.json` (`friends[].key`), a
+  dos outros só em memória —, e uma chave nova substitui a guardada sem aviso. Mensagem
+  sem `k`/`s` (versões até a 0.6.1) também vale e não apaga a chave guardada.
+- Motivo: na 0.7.0 só valia a primeira chave vista (*trust on first use*, como o SSH), e
+  mensagem com outra chave era descartada com o aviso "Alguém tentou se passar por
+  Fulano". Mas a chave se perde com facilidade: a 0.6.1 regrava o `config.json` sem o
+  campo `key`, então quem abria a 0.6.1 depois da 0.7.0 voltava com chave nova e sumia
+  para os amigos (ele via os amigos online, e eles não o viam). Entre os usuários de hoje
+  impostores não são uma preocupação, então isso ficou para o futuro: a chave guardada
+  continua lá para um dia voltar a barrar mensagens com chave diferente (por exemplo,
+  com um botão "Confiar na nova chave" e um código de segurança para conferir).
 
 `EXPIRE` vem do próprio servidor e não é assinado.
 
-**Limites.** Quem pega o código de alguém offline ainda impede essa pessoa de se conectar
-(`ID-TAKEN`) e recebe as mensagens destinadas a ela, como o `ping` dos amigos. Também
-vale o *trust on first use*: se o impostor falar com um amigo antes do dono do código,
-depois que os dois atualizaram, é a chave dele que fica guardada.
+**Limites.** Enquanto a chave for aceita automaticamente, a assinatura só garante que a
+mensagem não foi alterada no caminho; quem pegar o código de alguém offline consegue se
+passar por ele. Quem pega o código de alguém offline também impede essa pessoa de se
+conectar (`ID-TAKEN`) e recebe as mensagens destinadas a ela, como o `ping` dos amigos.
 
 ## Envelope
 
@@ -101,7 +117,9 @@ PeerJS oficial enviaria. Por isso toda mensagem imita uma "media connection" do 
 
 Outras regras do servidor:
 
-- O cliente manda `HEARTBEAT` a cada poucos segundos, senão a conexão cai.
+- O cliente manda `HEARTBEAT` a cada poucos segundos, senão a conexão cai. O servidor não
+  responde o `HEARTBEAT`; para saber se a conexão está viva, o app manda junto um *ping* do
+  WebSocket (o servidor responde *pong*) e reconecta se passar **30 s** sem receber nada.
 - `LEAVE` sem payload derruba a conexão — não use.
 - Quando o destino não está conectado, o servidor responde **`EXPIRE`** com `src` = o
   destino. O app trata isso como "essa pessoa está offline".
@@ -143,7 +161,10 @@ A sala é coordenada pelo **dono**: ele mantém a lista de membros e a envia a t
 
 ### Fotos de perfil (depois da 0.6.1)
 
-A foto é um JPEG de no máximo 256×256 e 24 KB (a página manda 128×128, uns 2 a 8 KB).
+A foto é um JPEG de no máximo 256×256 e 13 KB (a página manda 128×128, uns 2 a 8 KB). O
+servidor público derruba quem envia uma mensagem de mais de ~20 KB, e a foto vai em base64.
+Quem recebe ainda aceita até 24 KB (o limite da 0.7.0); quem tem uma foto maior que 13 KB
+salva pela 0.7.0 não a envia e é avisado para escolher de novo.
 Ela é identificada pelo **hash**: os 16 primeiros hexadecimais do SHA-256 dos bytes. Quem
 tem foto anuncia o hash no `av` do hello (`ping`, `pong`, `fr-req`, `fr-acc`, `invite`,
 `join`) e o dono repete o de cada membro no `room`. Quem ainda não tem aquela foto pede:

@@ -24,6 +24,7 @@ import (
 
 	"github.com/pion/webrtc/v4"
 	"github.com/vitorbatalha/familiashare/internal/config"
+	"github.com/vitorbatalha/familiashare/internal/media"
 	"github.com/vitorbatalha/familiashare/internal/signaling"
 	"github.com/vitorbatalha/familiashare/internal/stream"
 )
@@ -124,8 +125,8 @@ type Service struct {
 	joinAt   time.Time
 	asking   bool // o dono recebeu o pedido e ainda não respondeu (join-wait)
 	notices  []string
-	keys     map[string]string    // primeira chave vista de cada código, enquanto o app está aberto (a de amigos também vai para o config)
-	warned   map[string]bool      // já avisou que alguém tentou usar este código
+	keys     map[string]string    // última chave vista de cada código, enquanto o app está aberto (a de amigos também vai para o config)
+	warned   map[string]bool      // já registrou no log que este código mandou mensagem sem assinatura
 	avs      Avatars              // nil = sem fotos de perfil (testes)
 	avOf     map[string]string    // último hash de foto anunciado por cada código
 	avAsked  map[string]time.Time // "código hash" → quando pedi a foto
@@ -357,11 +358,13 @@ func (a *Service) OnMessage(m signaling.Message) {
 
 // checkKey decide se uma mensagem que diz vir de src pode ser usada.
 //
-// O servidor entrega o ID de qualquer pessoa a quem conectar primeiro, então alguém pode
-// usar o código de um amigo enquanto ele está offline. A primeira chave vista para um
-// código fica guardada (a de amigos, no config); dali em diante só valem mensagens
-// assinadas por ela. Quem ainda não assina (até a 0.6.1) continua funcionando até a
-// primeira mensagem assinada.
+// Por enquanto a chave de cada código é aceita automaticamente (decisão do projeto: entre
+// os usuários de hoje, impostores não são uma preocupação). A última chave vista fica
+// guardada (a de amigos, no config), e uma chave nova substitui a anterior. Isso evita que
+// um amigo que perdeu a chave suma para sempre — o que acontecia, por exemplo, ao abrir a
+// 0.6.1 depois da 0.7.0: ela regrava o config.json sem o campo "key", e a 0.7.0 gera
+// outra chave. A assinatura ainda é conferida (signaling descarta assinatura inválida) e
+// a chave guardada fica disponível para, no futuro, voltar a barrar impostores.
 func (a *Service) checkKey(src, key string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -371,19 +374,18 @@ func (a *Service) checkKey(src, key string) bool {
 		known = a.cfg.Friends[fi].Key
 	}
 	switch {
-	case known != "" && key != known:
-		log.Printf("social: mensagem recusada: chave diferente da guardada para o código (assinada: %v)", key != "")
+	case key == "" && known != "":
+		// versão antiga (até a 0.6.1), que não assina: aceita e mantém a chave guardada
 		if !a.warned[src] {
 			a.warned[src] = true
-			who := "um código desconhecido"
-			if fi >= 0 {
-				who = a.cfg.Friends[fi].Name
-			}
-			a.notice("Alguém tentou se passar por " + who + ". As mensagens foram ignoradas.")
+			log.Printf("social: mensagem sem assinatura de um código com chave guardada (versão antiga?): aceita")
 		}
-		return false
-	case known == "" && key != "":
+	case key != "" && key != known:
+		if known != "" {
+			log.Printf("social: a chave de um código mudou: a nova foi aceita")
+		}
 		a.keys[src] = key
+		delete(a.warned, src)
 		if fi >= 0 {
 			a.cfg.Friends[fi].Key = key
 			a.persist()
@@ -415,7 +417,17 @@ func (a *Service) onControl(src, t string, d json.RawMessage) {
 		if shared && a.avs != nil && x.H != "" && x.H == a.cfg.Avatar && time.Since(a.avSent[src+" "+x.H]) > 10*time.Second {
 			if b, err := a.avs.Mine(x.H); err == nil {
 				a.avSent[src+" "+x.H] = time.Now()
-				reply = a.sendLater(src, "av", map[string]string{"h": x.H, "d": base64.StdEncoding.EncodeToString(b)})
+				if len(b) > media.MaxMyAvatarBytes {
+					// foto salva pela 0.7.0, que aceitava até 24 KB: mandá-la derrubaria a
+					// minha conexão com o servidor (ver media.MaxMyAvatarBytes)
+					if a.avSent["grande "+x.H].IsZero() {
+						a.avSent["grande "+x.H] = time.Now()
+						log.Printf("social: foto de perfil grande demais para enviar (%d KB)", len(b)>>10)
+						a.notice("Sua foto de perfil é grande demais para chegar aos amigos. Escolha a foto de novo em Configurações.")
+					}
+				} else {
+					reply = a.sendLater(src, "av", map[string]string{"h": x.H, "d": base64.StdEncoding.EncodeToString(b)})
+				}
 			}
 		}
 	case "av": // a foto que eu pedi
@@ -672,7 +684,7 @@ func (a *Service) removeFriendLocked(code string) {
 	delete(a.lastSeen, code)
 	delete(a.friendAt, code)
 	delete(a.invites, code)
-	delete(a.keys, code) // adicionar de novo aceita a chave nova (ex.: o amigo perdeu a config)
+	delete(a.keys, code)
 	delete(a.warned, code)
 	a.persist()
 }

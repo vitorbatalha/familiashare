@@ -1253,8 +1253,13 @@ $('#avUse').onclick = async () => {
   if (!av) return;
   const c = document.createElement('canvas'); c.width = c.height = AV_OUT;
   avDraw(c);
-  let url = c.toDataURL('image/jpeg', 0.85);
-  if (url.length > 28000) url = c.toDataURL('image/jpeg', 0.7); // a foto vai pela rede: precisa ser pequena
+  // a foto vai pela rede e o servidor derruba mensagens de mais de ~20 KB: até 13 KB de
+  // JPEG (media.MaxMyAvatarBytes), ou ~17.700 caracteres em base64
+  let url;
+  for (const q of [0.85, 0.75, 0.6, 0.45, 0.3]) {
+    url = c.toDataURL('image/jpeg', q);
+    if (url.length <= 17700) break;
+  }
   const err = await goSetAvatar(url);
   if (err) { toast(err, 6000); return; }
   closeAvatar(); refresh();

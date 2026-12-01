@@ -141,6 +141,10 @@ Coisas que custaram caro para descobrir; leia antes de mexer nessas partes.
 - **Processos filhos.** O FFmpeg roda dentro de um *Job object* que o Windows encerra junto
   com o app, mesmo se ele fechar de repente.
 - **PeerJS** derruba quem foge do formato dele ([PROTOCOL.md](PROTOCOL.md)).
+- **Conexão zumbi com o PeerJS.** Depois de a rede cair ou o PC dormir, o WebSocket pode
+  continuar parecendo aberto sem entregar nada: a pessoa some para os amigos e eles para
+  ela, sem aviso. Por isso há prazo de leitura renovado por *ping/pong* e a conexão é
+  refeita quando o relógio pula (volta da suspensão).
 - **Áudio no WebView2** começa mudo sem `--autoplay-policy=no-user-gesture-required`, e
   ao reanexar uma track o elemento `<video>` volta a ficar mudo.
 - **Câmera começando borrada.** O WebRTC do navegador começa em ~300 kbps e reduz a

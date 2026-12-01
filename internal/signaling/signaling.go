@@ -9,6 +9,7 @@ package signaling
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -23,14 +24,17 @@ import (
 )
 
 const (
-	server = "wss://0.peerjs.com/peerjs"
+	defaultServer = "wss://0.peerjs.com/peerjs"
 	// Prefix vai na frente do código de amigo para formar o ID no servidor.
 	// Mantido desde a primeira versão ("tela"): mudar quebraria a comunicação
 	// com quem ainda não atualizou.
 	Prefix = "telau-"
 )
 
-var errIDTaken = errors.New("código em uso")
+var (
+	errIDTaken   = errors.New("código em uso")
+	errTakenOver = errors.New("o mesmo código conectou em outro lugar (ID-TAKEOVER)")
+)
 
 // wireMsg é o envelope do servidor PeerJS.
 type wireMsg struct {
@@ -144,10 +148,27 @@ func verify(kind, src, dst string, p Payload) (key string, ok bool) {
 
 /* ---------- Uma conexão WebSocket com o servidor ---------- */
 
+// variáveis (e não constantes) só para os testes poderem encurtar os prazos
+var (
+	server         = defaultServer
+	heartbeatEvery = 5 * time.Second
+	// liveTimeout é quanto tempo sem receber nada (mensagem ou pong) até a conexão ser
+	// dada como morta. Sem isso, uma conexão que morreu sem aviso (a rede caiu, o PC
+	// dormiu) continua parecendo aberta: o app não reconecta, os amigos não recebem
+	// nada e esta pessoa some para todos, sem nenhum aviso na tela.
+	liveTimeout = 30 * time.Second
+	// sleepGap: se o relógio andou bem mais que um intervalo do heartbeat entre duas
+	// batidas, o PC estava suspenso e a conexão quase certamente morreu.
+	sleepGap = 30 * time.Second
+)
+
 type conn struct {
 	ws   *websocket.Conn
 	wmu  sync.Mutex
 	done chan struct{}
+	why  error // por que a conexão fechou (preenchido antes de done fechar)
+	live time.Duration
+	beat time.Duration
 }
 
 func randToken(n int) string {
@@ -160,8 +181,27 @@ func randToken(n int) string {
 	return string(b)
 }
 
-func dial(id string) (*conn, error) {
-	url := fmt.Sprintf("%s?key=peerjs&id=%s&token=%s&version=1.5.4", server, id, randToken(10))
+// stableToken é o token desta instalação no servidor, derivado da chave privada (sem
+// revelá-la). O servidor só devolve o ID a quem conecta com o mesmo token; com token
+// novo a cada conexão, depois de uma queda que o servidor não percebeu ele respondia
+// ID-TAKEN por 60–90 s (até dar a conexão velha como morta), e a pessoa ficava offline
+// para todos. Com o mesmo token, o servidor passa o ID para a conexão nova na hora
+// (e manda ID-TAKEOVER para a velha) — inclusive depois de reabrir o app.
+func stableToken(key ed25519.PrivateKey) string {
+	if key == nil {
+		return randToken(16)
+	}
+	h := sha256.Sum256(append([]byte("familiashare-token-v1\n"), key.Seed()...))
+	const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
+	b := make([]byte, 16)
+	for i := range b {
+		b[i] = alphabet[int(h[i])%len(alphabet)]
+	}
+	return string(b)
+}
+
+func dial(id, token string) (*conn, error) {
+	url := fmt.Sprintf("%s?key=peerjs&id=%s&token=%s&version=1.5.4", server, id, token)
 	d := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
 	ws, _, err := d.Dial(url, nil)
 	if err != nil {
@@ -182,31 +222,58 @@ func dial(id string) (*conn, error) {
 		ws.Close()
 		return nil, fmt.Errorf("servidor de sinalização: %s %s", first.Type, first.Payload)
 	}
-	ws.SetReadDeadline(time.Time{})
-	c := &conn{ws: ws, done: make(chan struct{})}
-	go func() {
-		t := time.NewTicker(5 * time.Second)
-		defer t.Stop()
-		for {
-			select {
-			case <-c.done:
-				return
-			case <-t.C:
-				c.write(wireMsg{Type: "HEARTBEAT"})
-			}
-		}
-	}()
+	// O HEARTBEAT do PeerJS não tem resposta, então junto vai um ping do WebSocket, que o
+	// servidor responde com pong. Cada pong (ou mensagem) adia o prazo de leitura.
+	live := liveTimeout
+	ws.SetReadDeadline(time.Now().Add(live))
+	ws.SetPongHandler(func(string) error { return ws.SetReadDeadline(time.Now().Add(live)) })
+	c := &conn{ws: ws, done: make(chan struct{}), live: live, beat: heartbeatEvery}
+	go c.heartbeat()
 	return c, nil
+}
+
+func (c *conn) heartbeat() {
+	t := time.NewTicker(c.beat)
+	defer t.Stop()
+	last := time.Now().Round(0) // relógio de parede: o monotônico do Windows não conta a suspensão
+	for {
+		select {
+		case <-c.done:
+			return
+		case <-t.C:
+		}
+		now := time.Now().Round(0)
+		if gap := now.Sub(last); gap > sleepGap {
+			c.close(fmt.Errorf("o PC ficou %s parado (suspensão?)", gap.Round(time.Second)))
+			return
+		}
+		last = now
+		err := c.write(wireMsg{Type: "HEARTBEAT"})
+		if err == nil {
+			c.wmu.Lock()
+			err = c.ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(5*time.Second))
+			c.wmu.Unlock()
+		}
+		if err != nil {
+			c.close(fmt.Errorf("heartbeat: %w", err))
+			return
+		}
+	}
 }
 
 func (c *conn) listen(onMsg func(wireMsg)) {
 	go func() {
-		defer c.close()
 		for {
 			var m wireMsg
 			if err := c.ws.ReadJSON(&m); err != nil {
+				c.close(err)
 				return
 			}
+			if m.Type == "ID-TAKEOVER" { // outra conexão com o mesmo código e token assumiu
+				c.close(errTakenOver)
+				return
+			}
+			c.ws.SetReadDeadline(time.Now().Add(c.live))
 			onMsg(m)
 		}
 	}()
@@ -219,12 +286,13 @@ func (c *conn) write(m wireMsg) error {
 	return c.ws.WriteJSON(m)
 }
 
-func (c *conn) close() {
+func (c *conn) close(why error) {
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
 	select {
 	case <-c.done:
 	default:
+		c.why = why
 		close(c.done)
 		c.ws.Close()
 	}
@@ -241,41 +309,78 @@ type Node struct {
 	mu     sync.Mutex
 	c      *conn
 	status string
+	token  string // só a goroutine de loop usa
 }
 
 // Start conecta com o código de amigo me, assinando as mensagens com key. onMsg recebe
 // as mensagens em ordem (numa única goroutine); onOpen é chamado a cada (re)conexão.
 func Start(me string, key ed25519.PrivateKey, onMsg func(Message), onOpen func()) *Node {
-	n := &Node{me: me, key: key, onMsg: onMsg, onOpen: onOpen, status: "conectando…"}
+	n := &Node{me: me, key: key, onMsg: onMsg, onOpen: onOpen, status: "conectando…", token: stableToken(key)}
 	go n.loop()
 	return n
 }
 
 func (n *Node) loop() {
+	var fails dialFailures
 	for {
-		c, err := dial(Prefix + n.me)
+		c, err := dial(Prefix+n.me, n.token)
 		if err != nil {
 			st := "sem conexão com o servidor · tentando…"
 			if errors.Is(err, errIDTaken) {
 				st = "seu código já está aberto em outro lugar (ou o app acabou de fechar) · tentando…"
 			}
-			log.Printf("sinalização: %v", err)
+			fails.add(err)
 			n.setStatus(st)
 			time.Sleep(4 * time.Second)
 			continue
 		}
+		log.Printf("sinalização: conectado%s", fails.summary())
+		fails = dialFailures{}
+		since := time.Now()
 		n.mu.Lock()
 		n.c, n.status = c, ""
 		n.mu.Unlock()
 		c.listen(n.dispatch)
 		n.onOpen()
 		<-c.done
+		log.Printf("sinalização: conexão caiu após %s: %v", time.Since(since).Round(time.Second), c.why)
 		n.mu.Lock()
 		n.c = nil
 		n.mu.Unlock()
+		if errors.Is(c.why, errTakenOver) {
+			// Outro app com o mesmo config.json (código e chave) conectou. Em vez de tomar
+			// o código de volta (e os dois ficarem se derrubando), este passa a usar um
+			// token só dele: recebe ID-TAKEN enquanto o outro estiver aberto.
+			n.token = randToken(16)
+			n.setStatus("seu código foi aberto em outro lugar · tentando…")
+			time.Sleep(4 * time.Second)
+			continue
+		}
 		n.setStatus("reconectando…")
 		time.Sleep(time.Second)
 	}
+}
+
+// dialFailures registra falhas seguidas ao conectar sem encher o log: cada erro diferente
+// aparece uma vez, e a conexão que dá certo diz quantas tentativas falharam antes.
+type dialFailures struct {
+	n    int
+	last string
+}
+
+func (f *dialFailures) add(err error) {
+	f.n++
+	if s := err.Error(); s != f.last {
+		f.last = s
+		log.Printf("sinalização: %v", err)
+	}
+}
+
+func (f dialFailures) summary() string {
+	if f.n == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" (depois de %d tentativas que falharam)", f.n)
 }
 
 func (n *Node) setStatus(s string) {
