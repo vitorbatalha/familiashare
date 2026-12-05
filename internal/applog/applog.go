@@ -45,8 +45,11 @@ type Writer struct {
 
 // Open abre (ou cria) o log em path, acrescentando ao que já existe depois de tirar
 // as linhas com mais de uma semana.
-func Open(path string, max int64) (*Writer, error) {
-	w := &Writer{path: path, max: max, secrets: defaultSecrets(), now: time.Now}
+func Open(path string, max int64) (*Writer, error) { return openAt(path, max, time.Now) }
+
+// openAt é o Open com o relógio dado (os testes usam um relógio fixo).
+func openAt(path string, max int64, now func() time.Time) (*Writer, error) {
+	w := &Writer{path: path, max: max, secrets: defaultSecrets(), now: now}
 	os.Remove(Previous(path)) // familiashare.anterior.log das versões até a 0.7.0
 	if err := w.trimAndOpen(); err != nil {
 		return nil, err
