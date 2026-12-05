@@ -55,15 +55,13 @@ func TestWriterLimits(t *testing.T) {
 	os.WriteFile(path, []byte(old+day(28)+" da semana\n"), 0o644)
 	os.WriteFile(Previous(path), []byte("arquivo das versões antigas"), 0o644)
 
+	// relógio do teste desde o começo: com o relógio de verdade, as datas fixas acima
+	// envelhecem e o teste quebra dias depois
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.Local)
-	w, err := Open(path, 200)
+	w, err := openAt(path, 200, func() time.Time { return now })
 	if err != nil {
 		t.Fatal(err)
 	}
-	w.now = func() time.Time { return now }
-	w.Close()
-	w, _ = Open(path, 200) // de novo, agora com o relógio do teste desde o começo
-	w.now = func() time.Time { return now }
 	b, _ := os.ReadFile(path)
 	if strings.Contains(string(b), "mês atrás") || !strings.Contains(string(b), "da semana") {
 		t.Errorf("ao abrir deveria sobrar só a última semana: %q", b)
