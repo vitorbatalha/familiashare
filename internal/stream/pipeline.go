@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"time"
 
 	"github.com/vitorbatalha/familiashare/internal/capture"
 	"github.com/vitorbatalha/familiashare/internal/config"
@@ -32,6 +33,9 @@ func Kbps(c config.Config, mon capture.Monitor) int {
 	}
 	return int(math.Max(8000, math.Min(60000, math.Round(k/1000)*1000)))
 }
+
+// keyframeEvery é o intervalo do quadro-chave periódico (rede de segurança).
+const keyframeEvery = 10 * time.Second
 
 type pipeline struct {
 	enc      string // nvenc|amf|qsv|mf
@@ -67,16 +71,19 @@ func candidatePipelines(cfg config.Config, mon capture.Monitor, avail map[string
 	// redimensionar na GPU não funciona (scale_d3d11 falha com NVENC no FFmpeg 8.1),
 	// então resolução abaixo da nativa sempre passa pela CPU
 	vendorOf := map[string]uint32{"nvenc": capture.VendorNVIDIA, "amf": capture.VendorAMD}
+	// O h264_amf recusa a textura BGRA do ddagrab (SubmitInput: AMF_DIRECTX_FAILED),
+	// testado em RX 7600 e RX 9070; av1_amf aceita. Tentar custava 8 s a cada início.
+	zeroCopyOK := func(f string) bool { return !(f == "amf" && cfg.Codec == "h264") }
 	var out []pipeline
 	if scaleH == 0 {
 		for _, f := range fams {
-			if avail[cfg.Codec+"_"+f] && vendorOf[f] != 0 && vendorOf[f] == mon.Vendor {
+			if avail[cfg.Codec+"_"+f] && vendorOf[f] != 0 && vendorOf[f] == mon.Vendor && zeroCopyOK(f) {
 				out = append(out, pipeline{enc: f, zeroCopy: true})
 			}
 		}
 		// NVENC também aceita texturas de outra GPU em notebooks híbridos; vale tentar
 		for _, f := range fams {
-			if avail[cfg.Codec+"_"+f] && vendorOf[f] != 0 && vendorOf[f] != mon.Vendor {
+			if avail[cfg.Codec+"_"+f] && vendorOf[f] != 0 && vendorOf[f] != mon.Vendor && zeroCopyOK(f) {
 				out = append(out, pipeline{enc: f, zeroCopy: true})
 			}
 		}
@@ -110,13 +117,15 @@ func videoArgs(p pipeline, cfg config.Config, mon capture.Monitor, port int) []s
 	b := strconv.Itoa(kbps) + "k"
 	// VBV de ~3 quadros: quadros-chave pequenos = sem picos de latência
 	buf := strconv.Itoa(max(kbps*3/fps, 500)) + "k"
-	// Quadro-chave (IDR) a cada 2 s é o que permite a quem entra (ou perde pacotes)
-	// começar a ver. Alguns encoders ignoram -g: o AMD AMF em low-latency só gera UM
-	// IDR no início — quem entrava depois ficava em "aguardando o primeiro quadro".
-	// Por isso o IDR é forçado explicitamente.
-	a = append(a, "-c:v", cfg.Codec+"_"+p.enc, "-g", strconv.Itoa(fps*2), "-bf", "0",
+	// Quem entra (ou perde pacotes e o NACK não recupera) pede um quadro-chave (PLI), e o
+	// Host reinicia o FFmpeg, que sempre começa com um (ver Host.requestKeyframe). O
+	// periódico é só uma rede de segurança, a cada keyframeEvery: antes era a cada 2 s, e
+	// esses quadros grandes tiravam banda da imagem. Alguns encoders ignoram -g: o AMD
+	// AMF em low-latency só gera UM IDR no início. Por isso o IDR é forçado explicitamente.
+	kf := int(keyframeEvery.Seconds())
+	a = append(a, "-c:v", cfg.Codec+"_"+p.enc, "-g", strconv.Itoa(fps*kf), "-bf", "0",
 		"-b:v", b, "-maxrate", b, "-bufsize", buf,
-		"-force_key_frames", "expr:gte(t,n_forced*2)")
+		"-force_key_frames", fmt.Sprintf("expr:gte(t,n_forced*%d)", kf))
 	switch p.enc {
 	case "nvenc":
 		a = append(a, "-preset", "p4", "-tune", "ll", "-rc", "cbr", "-zerolatency", "1", "-forced-idr", "1")

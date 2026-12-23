@@ -24,9 +24,12 @@ import (
 // videoLoop tenta os pipelines em ordem até um funcionar; quando ele para (mudança de
 // configuração ou falha), recomeça — pelo último que funcionou.
 func (h *Host) videoLoop(ctx context.Context) {
+	wasLive := false // o último FFmpeg chegou a transmitir e parou sozinho
 	for ctx.Err() == nil {
 		h.mu.Lock()
-		cfg, mon, good := h.cfg, h.mon, h.goodPipe
+		cfg, mon, good, quiet := h.cfg, h.mon, h.goodPipe, h.kfRestart
+		h.kfRestart = false
+		h.quietStart = quiet
 		h.mu.Unlock()
 		cands := candidatePipelines(cfg, mon, ffmpeg.Available())
 		for i, p := range cands { // o último pipeline que funcionou vai primeiro
@@ -37,36 +40,61 @@ func (h *Host) videoLoop(ctx context.Context) {
 		if len(cands) == 0 {
 			logf("nenhum encoder disponível para %s", cfg.Codec)
 			h.setStat(func(s *Stats) { s.Err = "nenhum encoder de vídeo disponível para " + strings.ToUpper(cfg.Codec) })
-		} else {
+		} else if !quiet { // reinício por quadro-chave: não enche o log
 			logf("pipelines a tentar: %s", pipelineKeys(cands))
 		}
 		var lastErr string
 		ran := false
+	cands:
 		for _, p := range cands {
-			vctx, vcancel := context.WithCancel(ctx)
-			h.mu.Lock()
-			h.vCancel = vcancel
-			h.mu.Unlock()
-			t0 := time.Now()
-			produced, errText := h.runVideo(vctx, p, cfg, mon)
-			restarted := vctx.Err() != nil
-			vcancel()
-			if ctx.Err() != nil {
-				return
+			// Logo depois de uma queda (alt-tab num jogo em tela cheia), a tela ainda pode
+			// estar trocando de modo e a captura falha por alguns instantes: insiste no
+			// pipeline que funcionava em vez de cair para encoders piores.
+			tries := 1
+			if wasLive && p.key() == good {
+				tries = retryGoodTries
 			}
-			switch {
-			case restarted:
-				logf("reiniciando o vídeo com as novas configurações")
-			case produced: // funcionava e parou sozinho
-				logf("vídeo (%s) parou após %s: %s", p.key(), fmtDur(time.Since(t0)), ffmpegTail(errText))
-			default:
-				logf("pipeline %s falhou após %s: %s", p.key(), fmtDur(time.Since(t0)), ffmpegTail(errText))
+			for try := 1; try <= tries; try++ {
+				vctx, vcancel := context.WithCancel(ctx)
+				h.mu.Lock()
+				h.vCancel = vcancel
+				h.mu.Unlock()
+				t0 := time.Now()
+				produced, errText := h.runVideo(vctx, p, cfg, mon)
+				restarted := vctx.Err() != nil
+				vcancel()
+				if ctx.Err() != nil {
+					return
+				}
+				switch {
+				case restarted:
+					h.mu.Lock()
+					forKeyframe := h.kfRestart
+					h.mu.Unlock()
+					if !forKeyframe {
+						logf("reiniciando o vídeo com as novas configurações")
+					}
+				case produced: // funcionava e parou sozinho
+					logf("vídeo (%s) parou após %s: %s", p.key(), fmtDur(time.Since(t0)), ffmpegTail(errText))
+				case try == tries:
+					logf("pipeline %s falhou após %s (tentativa %d): %s", p.key(), fmtDur(time.Since(t0)), try, ffmpegTail(errText))
+				}
+				if produced || restarted {
+					ran, wasLive = true, produced
+					break cands
+				}
+				lastErr = errText
+				if try < tries {
+					select {
+					case <-ctx.Done():
+						return
+					case <-time.After(retryGoodEvery):
+					}
+				}
 			}
-			if produced || restarted {
-				ran = true
-				break
-			}
-			lastErr = errText
+		}
+		if !ran {
+			wasLive = false
 		}
 		if !ran {
 			if len(cands) > 0 {
@@ -101,7 +129,16 @@ func (h *Host) runVideo(ctx context.Context, p pipeline, cfg config.Config, mon 
 		return false, err.Error()
 	}
 	winapi.AdoptChild(cmd.Process)
+	// Quando o FFmpeg sai (no alt-tab de jogo em tela cheia o ddagrab perde o acesso à
+	// tela: AcquireNextFrame 887a0026), fechar a porta faz o Read abaixo voltar na hora.
+	// Antes o app só percebia pelo prazo de leitura de 8 s, e quem assistia ficava
+	// esse tempo todo com a imagem parada.
 	exited := make(chan struct{})
+	go func() {
+		cmd.Wait()
+		close(exited)
+		conn.Close()
+	}()
 	go func() {
 		select {
 		case <-ctx.Done():
@@ -111,13 +148,15 @@ func (h *Host) runVideo(ctx context.Context, p pipeline, cfg config.Config, mon 
 	}()
 	defer func() {
 		cmd.Process.Kill()
-		cmd.Wait()
-		close(exited)
+		<-exited
 		errText = tail.String()
 	}()
 
 	h.video.newSess = true
 	h.video.pace.setKbps(Kbps(cfg, mon))
+	h.mu.Lock()
+	h.lastKeyframe = time.Now() // todo FFmpeg novo começa com quadro-chave
+	h.mu.Unlock()
 	w, ht := mon.Width, mon.Height
 	if p.scaleH > 0 {
 		w, ht = (w*p.scaleH/ht)&^1, p.scaleH
@@ -143,8 +182,11 @@ func (h *Host) runVideo(ctx context.Context, p pipeline, cfg config.Config, mon 
 			h.stats.State, h.stats.Err = "live", ""
 			h.stats.Pipeline = p.describe(cfg.Codec)
 			h.stats.Width, h.stats.Height = w, ht
+			quiet := h.quietStart
 			h.mu.Unlock()
-			logf("ao vivo com %s (%s), %dx%d, primeiros quadros em %s", p.key(), p.describe(cfg.Codec), w, ht, fmtDur(time.Since(t0)))
+			if !quiet {
+				logf("ao vivo com %s (%s), %dx%d, primeiros quadros em %s", p.key(), p.describe(cfg.Codec), w, ht, fmtDur(time.Since(t0)))
+			}
 		}
 	}
 }
@@ -250,3 +292,10 @@ func (h *Host) statsLoop(ctx context.Context) {
 		lb, lf = b, f
 	}
 }
+
+// Insistência no pipeline que funcionava, logo depois de ele parar sozinho: até
+// retryGoodTries tentativas, uma a cada retryGoodEvery (~5 s no total).
+const (
+	retryGoodTries = 10
+	retryGoodEvery = 500 * time.Millisecond
+)

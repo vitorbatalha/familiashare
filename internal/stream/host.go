@@ -14,6 +14,7 @@ import (
 
 	"github.com/pion/interceptor"
 	"github.com/pion/interceptor/pkg/nack"
+	"github.com/pion/rtcp"
 	"github.com/pion/webrtc/v4"
 	"github.com/vitorbatalha/familiashare/internal/audio"
 	"github.com/vitorbatalha/familiashare/internal/capture"
@@ -67,7 +68,14 @@ type Host struct {
 	net      Signaler
 	aeng     *audio.Engine
 	goodPipe string // último pipeline que funcionou
-	stats    Stats
+
+	// quadro-chave sob demanda (ver requestKeyframe)
+	lastKeyframe   time.Time // último reinício do FFmpeg (ele começa com quadro-chave)
+	kfPending      bool      // há um pedido esperando o keyframeMinGap
+	kfRestart      bool      // o próximo reinício do vídeo é por quadro-chave, não por configuração
+	keyframesAsked int       // pedidos atendidos (para o log)
+	quietStart     bool      // o FFmpeg atual foi reiniciado por quadro-chave: sem log de "ao vivo"
+	stats          Stats
 
 	// para o log
 	started    time.Time
@@ -178,6 +186,7 @@ func (h *Host) Start(cfg config.Config, n Signaler) (err error) {
 	h.audio = &forwarder{track: at, clock: 48000, t0: t0}
 	h.viewers = map[string]*viewer{}
 	h.viewerNum, h.maxViewers, h.started = map[string]int{}, 0, t0
+	h.keyframesAsked, h.kfPending, h.kfRestart = 0, false, false
 	h.ctx, h.cancel = context.WithCancel(context.Background())
 	h.stats = Stats{State: "starting"}
 
@@ -243,8 +252,8 @@ func (h *Host) Stop() {
 	}
 	n, viewers := h.net, h.viewers
 	h.viewers = map[string]*viewer{}
-	logf("encerrada após %s · %d quadros enviados · até %d assistindo ao mesmo tempo",
-		fmtDur(time.Since(h.started)), h.video.frames.Load(), h.maxViewers)
+	logf("encerrada após %s · %d quadros enviados · até %d assistindo ao mesmo tempo · %d quadros-chave pedidos",
+		fmtDur(time.Since(h.started)), h.video.frames.Load(), h.maxViewers, h.keyframesAsked)
 	h.stats = Stats{State: "idle"}
 	h.mu.Unlock()
 	for id, v := range viewers {
@@ -355,10 +364,15 @@ func (h *Host) HandleWatch(id string) {
 			pc.Close()
 			return
 		}
+		isVideo := t == vtrack
 		go func() { // ler RTCP é necessário para NACK/relatórios funcionarem
 			for {
-				if _, _, err := tr.Sender().ReadRTCP(); err != nil {
+				pkts, _, err := tr.Sender().ReadRTCP()
+				if err != nil {
 					return
+				}
+				if isVideo && wantsKeyframe(pkts) {
+					h.requestKeyframe()
 				}
 			}
 		}()
@@ -407,4 +421,59 @@ func (h *Host) dropViewer(id string, v *viewer) {
 		logf("espectador %d saiu", v.n)
 	}
 	go v.pc.Close()
+}
+
+/* ---------- Quadro-chave sob demanda ---------- */
+
+// keyframeMinGap é o menor intervalo entre dois quadros-chave pedidos: cada um reinicia
+// o FFmpeg (~0,2 s de imagem parada para todos), então uma rede ruim pedindo sem parar
+// não pode travar a transmissão. Um pedido dentro do intervalo fica para o fim dele.
+const keyframeMinGap = 3 * time.Second
+
+// keyframeSettle: logo depois de o FFmpeg (re)começar, o quadro-chave ainda está chegando a
+// quem pediu. O navegador repete o PLI até recebê-lo; sem ignorar essas repetições, cada
+// pedido virava um segundo reinício, à toa. Se o quadro se perder, o navegador pede de novo.
+const keyframeSettle = time.Second
+
+// wantsKeyframe diz se o espectador pediu um quadro-chave (PLI ou FIR): ao começar a
+// assistir, ou quando perdeu pacotes que a retransmissão (NACK) não recuperou.
+func wantsKeyframe(pkts []rtcp.Packet) bool {
+	for _, p := range pkts {
+		switch p.(type) {
+		case *rtcp.PictureLossIndication, *rtcp.FullIntraRequest:
+			return true
+		}
+	}
+	return false
+}
+
+// requestKeyframe faz o próximo quadro ser um quadro-chave. O FFmpeg não aceita esse
+// pedido com o encoder rodando, mas sempre começa com um: reiniciá-lo resolve, e o
+// forwarder emenda os pacotes (quem já assistia vê só uma pausa curta).
+func (h *Host) requestKeyframe() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.cancel == nil || h.kfPending {
+		return
+	}
+	if time.Since(h.lastKeyframe) < keyframeSettle {
+		return // já tem um a caminho; o navegador repete o pedido até a imagem chegar
+	}
+	if wait := keyframeMinGap - time.Since(h.lastKeyframe); wait > 0 {
+		h.kfPending = true
+		time.AfterFunc(wait, func() {
+			h.mu.Lock()
+			h.kfPending = false
+			h.mu.Unlock()
+			h.requestKeyframe()
+		})
+		return
+	}
+	if h.vCancel == nil || h.stats.State != "live" {
+		return // ainda começando: o primeiro quadro já vai ser um quadro-chave
+	}
+	h.lastKeyframe = time.Now()
+	h.kfRestart = true
+	h.keyframesAsked++
+	h.vCancel()
 }

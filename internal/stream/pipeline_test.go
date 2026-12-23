@@ -105,3 +105,19 @@ func TestZeroCopySkipsCPUFilters(t *testing.T) {
 		t.Errorf("caminho via CPU deveria baixar e redimensionar: %s", cpu)
 	}
 }
+
+// Na AMD, H.264 sem cópia sempre falha (h264_amf recusa a textura do ddagrab) e custava
+// 8 s a cada início; AV1 sem cópia funciona e continua sendo a primeira opção.
+func TestAMDH264SkipsZeroCopy(t *testing.T) {
+	amdMon := capture.Monitor{Vendor: capture.VendorAMD, Width: 2560, Height: 1440}
+	avail := map[string]bool{"h264_amf": true, "av1_amf": true, "h264_mf": true}
+	for _, p := range candidatePipelines(cfg(nil), amdMon, avail) {
+		if p.zeroCopy {
+			t.Errorf("H.264 na AMD não deveria tentar sem cópia: %+v", p)
+		}
+	}
+	ps := candidatePipelines(cfg(func(c *config.Config) { c.Codec = "av1" }), amdMon, avail)
+	if len(ps) == 0 || ps[0] != (pipeline{enc: "amf", zeroCopy: true}) {
+		t.Errorf("AV1 na AMD deveria começar sem cópia, veio %+v", ps)
+	}
+}
