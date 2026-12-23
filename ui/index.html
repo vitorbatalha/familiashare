@@ -135,7 +135,7 @@ button.badge:hover{border-color:var(--edge2);color:var(--fg)}
 #prefs nav button:hover{background:var(--hover);color:var(--fg)}
 #prefs nav button.on{background:var(--sel);color:var(--fg)}
 #prefs nav .v{margin-top:auto;padding:0 10px;font-size:11px;color:var(--faint)}
-#prefs main{flex:1;min-width:0;overflow-y:auto;padding:18px 18px 24px;position:relative;scrollbar-width:thin;scrollbar-color:var(--edge) transparent}
+#prefs main{flex:1;min-width:0;overflow-y:auto;scrollbar-gutter:stable;padding:18px 18px 24px;position:relative;scrollbar-width:thin;scrollbar-color:var(--edge) transparent}
 #prefs main h1{font-size:18px;margin:0 44px 14px 0}
 #prefsClose{all:unset;cursor:pointer;position:absolute;top:14px;right:14px;width:32px;height:32px;border:1px solid var(--edge);border-radius:50%;display:grid;place-items:center;color:var(--mute);font-size:16px}
 #prefsClose:hover{color:var(--fg);border-color:var(--mute)}
@@ -147,7 +147,8 @@ button.badge:hover{border-color:var(--edge2);color:var(--fg)}
 .radios label{display:flex;gap:10px;align-items:flex-start;padding:9px 10px;border:1px solid var(--line);border-radius:9px;cursor:pointer}
 .radios label:has(input:checked){border-color:var(--edge2);background:var(--card)}
 .radios input{width:16px;height:16px;flex:none;margin:2px 0 0;padding:0;accent-color:var(--fg)}
-.themes{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px}
+/* a barra de rolagem fica sempre reservada (scrollbar-gutter): sem isso a largura mudava ao trocar de aba, e na janela de ~480 px os temas caíam para uma coluna */
+.themes{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px}
 .theme{all:unset;cursor:pointer;display:grid;gap:8px;padding:8px;border:1px solid var(--line);border-radius:11px;background:var(--card);font-size:13px;font-weight:600}
 .pref .theme{width:auto;justify-self:stretch}
 .theme:hover{border-color:var(--edge2)}
@@ -512,15 +513,21 @@ html.hasbg #stage{background:#00000059}
       <div class="pref">
         <b id="onCloseLbl">Quando você fecha a janela</b>
         <div class="radios" id="onClose" role="radiogroup" aria-labelledby="onCloseLbl">
-          <label><input type="radio" name="onClose" value="tray"><span>Esconder na bandeja <em>(recomendado)</em><small>O app continua aberto na barra de tarefas, nos ícones escondidos, e seus amigos continuam vendo você online. Clique no ícone para voltar.</small></span></label>
-          <label><input type="radio" name="onClose" value="minimize"><span>Minimizar na barra de tarefas<small>Fechar de novo, com a janela já minimizada, encerra o app.</small></span></label>
-          <label><input type="radio" name="onClose" value="quit"><span>Encerrar o app<small>Você fica offline para os seus amigos.</small></span></label>
+          <label><input type="radio" name="onClose" value="tray"><span>Minimizar para a bandeja do sistema <em>(padrão)</em></span></label>
+          <label><input type="radio" name="onClose" value="minimize"><span>Minimizar na barra de tarefas</span></label>
+          <label><input type="radio" name="onClose" value="quit"><span>Encerrar o app</span></label>
         </div>
-        <span class="muted">Para encerrar de vez a qualquer momento: botão direito no ícone do familiashare nos ícones escondidos → Sair, ou o botão "Sair do familiashare" abaixo.</span>
+      </div>
+      <div class="pref" id="autoStop">
+        <b>Parar a transmissão sozinho</b>
+        <span class="muted">Depois de 5 minutos em uma destas situações:</span>
+        <label class="check"><input type="checkbox" data-stop="alone"><span>Sozinho na sala</span></label>
+        <label class="check"><input type="checkbox" data-stop="unwatched"><span>Ninguém assistindo</span></label>
+        <label class="check"><input type="checkbox" data-stop="tray"><span>Minimizado para a bandeja do sistema</span></label>
       </div>
       <div class="pref">
         <b>Diagnóstico</b>
-        <span class="muted">Se a transmissão der problema, mande o arquivo familiashare.log desta pasta para quem está ajudando. Ele não tem nomes, códigos nem endereços.</span>
+        <span class="muted">Se a transmissão der problema, mande o arquivo familiashare.log desta pasta para quem está ajudando.</span>
         <button class="ghost small" id="openLogs">Abrir pasta dos logs</button>
       </div>
       <div class="pref">
@@ -704,6 +711,8 @@ function showPrefs(on) {
 }
 function renderPrefs() {
   if (S) for (const r of $$('#onClose input')) r.checked = r.value === (S.config.onClose || 'tray');
+  const stopKey = { alone: 'stopAlone', unwatched: 'stopUnwatched', tray: 'stopInTray' };
+  if (S) for (const c of $$('#autoStop input')) c.checked = S.config[stopKey[c.dataset.stop]] !== false;
   for (const b of $$('#prefs nav button')) b.classList.toggle('on', b.dataset.pref === prefTab);
   $('#prefGeneral').hidden = prefTab !== 'general'; $('#prefNews').hidden = prefTab !== 'news'; $('#prefLook').hidden = prefTab !== 'look';
   renderThemes();
@@ -1125,6 +1134,7 @@ async function loadNews() {
 }
 for (const b of $$('#prefs nav button')) b.onclick = () => { if (ed) closeEditor(false); prefTab = b.dataset.pref; renderPrefs(); };
 for (const r of $$('#onClose input')) r.onchange = () => { goSetOnClose(r.value); setTimeout(refresh, 150); };
+for (const c of $$('#autoStop input')) c.onchange = () => { goSetAutoStop(c.dataset.stop, c.checked); setTimeout(refresh, 150); };
 $('#openLogs').onclick = () => goOpenLogs();
 $('#quitApp').onclick = () => {
   if (S && S.host.state !== 'idle' && !confirm('Sair encerra sua transmissão. Continuar?')) return;
@@ -1150,7 +1160,10 @@ const NEWS_VIS = {
   avatar: `<div style="display:flex"><span class="av on" style="width:34px;height:34px;background:#c2556b;box-shadow:0 0 0 2px var(--foot),0 0 0 4px var(--green)">B</span><span class="av live" style="width:34px;height:34px;margin-left:-4px;background:#3fc1c9;color:#06222b;box-shadow:0 0 0 2px var(--foot),0 0 0 4px var(--red);animation:none">C</span></div>`,
   volume: `<div style="display:grid;gap:8px;width:80px"><div style="display:flex;align-items:center;gap:6px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M11 5L6 9H2v6h4l5 4zM15.5 8.5a5 5 0 0 1 0 7"/></svg><span style="flex:1;height:4px;border-radius:2px;background:linear-gradient(90deg,var(--fg) 0 35%,var(--edge) 35%)"></span></div><div class="muted" style="font-size:11px;text-align:center">Caio · 35%</div></div>`,
   reconnect: `<svg width="64" height="54" viewBox="0 0 64 54" fill="none" aria-hidden="true"><path d="M8 22a34 34 0 0 1 48 0" stroke="var(--green)" stroke-width="4" stroke-linecap="round"/><path d="M16 30a22 22 0 0 1 32 0" stroke="var(--green)" stroke-width="4" stroke-linecap="round"/><path d="M24 38a10 10 0 0 1 16 0" stroke="var(--green)" stroke-width="4" stroke-linecap="round"/><circle cx="32" cy="46" r="4" fill="var(--green)"/><circle cx="52" cy="42" r="10" fill="var(--bg)" stroke="var(--edge)"/><path d="M47.5 42a4.5 4.5 0 1 0 1.3-3.2" stroke="var(--fg)" stroke-width="1.8" stroke-linecap="round"/><path d="M48.6 36.2v2.8h2.8" stroke="var(--fg)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
-  online: `<div style="display:grid;gap:7px;width:84px">${[['A', '#645394', 'Ana'], ['C', '#3fc1c9', 'Caio']].map(([l, c, n]) => `<div style="display:flex;align-items:center;gap:7px"><span class="av on" style="width:22px;height:22px;font-size:11px;background:${c};color:${c === '#3fc1c9' ? '#06222b' : '#fff'};box-shadow:0 0 0 2px var(--foot),0 0 0 3.5px var(--green)">${l}</span><span style="font-size:11px;color:var(--fg2)">${n}</span><span style="margin-left:auto;width:6px;height:6px;border-radius:50%;background:var(--green)"></span></div>`).join('')}</div>`
+  online: `<div style="display:grid;gap:7px;width:84px">${[['A', '#645394', 'Ana'], ['C', '#3fc1c9', 'Caio']].map(([l, c, n]) => `<div style="display:flex;align-items:center;gap:7px"><span class="av on" style="width:22px;height:22px;font-size:11px;background:${c};color:${c === '#3fc1c9' ? '#06222b' : '#fff'};box-shadow:0 0 0 2px var(--foot),0 0 0 3.5px var(--green)">${l}</span><span style="font-size:11px;color:var(--fg2)">${n}</span><span style="margin-left:auto;width:6px;height:6px;border-radius:50%;background:var(--green)"></span></div>`).join('')}</div>`,
+  alttab: `<div style="display:flex;align-items:center;gap:5px">${['Alt', 'Tab'].map(k => `<span style="min-width:34px;height:30px;padding:0 6px;border-radius:7px;border:1px solid var(--edge2);border-bottom-width:3px;background:var(--raised);display:grid;place-items:center;font-size:12px;font-weight:700;color:var(--fg)">${k}</span>`).join('<span style="color:var(--mute);font-weight:700">+</span>')}</div>`,
+  gamesound: `<div style="display:grid;gap:9px;width:82px;font-size:11px">${[['Jogo', 1], ['Discord', 0]].map(([n, on]) => `<div style="display:flex;align-items:center;gap:6px;color:var(${on ? '--fg' : '--mute'})"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(${on ? '--green' : '--red'})" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5L6 9H2v6h4l5 4z"/>${on ? '<path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/>' : '<path d="M16 9.5l5 5M21 9.5l-5 5"/>'}</svg>${n}</div>`).join('')}</div>`,
+  autostop: `<div style="display:grid;place-items:center;gap:6px"><div style="position:relative;width:46px;height:46px;display:grid;place-items:center"><svg width="46" height="46" viewBox="0 0 46 46" fill="none" stroke-width="3" style="position:absolute;inset:0" aria-hidden="true"><circle cx="23" cy="23" r="21" stroke="var(--edge2)"/><circle cx="23" cy="23" r="21" stroke="var(--red)" stroke-dasharray="99 132" stroke-linecap="round" transform="rotate(-90 23 23)"/></svg><span style="width:14px;height:14px;border-radius:3px;background:var(--red)"></span></div><span class="muted" style="font-size:11px">5:00</span></div>`
 };
 const HIGHLIGHTS = {
   '0.7.0': [
@@ -1163,6 +1176,11 @@ const HIGHLIGHTS = {
     ['reconnect', 'Reconecta sozinho', 'Se a internet cair ou o PC voltar da suspensão, você e seus amigos voltam a se ver online em segundos, sem reabrir o app.'],
     ['online', 'Ninguém some da lista', 'Um amigo que abriu uma versão antiga do app e depois atualizou continua aparecendo normalmente para você.'],
     ['avatar', 'Foto de perfil mais leve', 'A foto agora sempre cabe na conexão; se a sua for grande demais, o app avisa para escolher de novo.']
+  ],
+  '0.8.0': [
+    ['alttab', 'Alt-tab sem travar', 'Ao sair de um jogo em tela cheia, a imagem de quem assiste volta quase na hora.'],
+    ['gamesound', 'Silencie só o Discord', 'O som do jogo não some mais da transmissão quando você silencia outro app.'],
+    ['autostop', 'Para sozinha quando você esquece', 'Por padrão, o aplicativo para sua transmissão se você ficar muito tempo sozinho ou ausente. Você pode alterar isso nas configurações.']
   ]
 };
 const NEWS_LATEST = Object.keys(HIGHLIGHTS).at(-1);
@@ -1529,7 +1547,7 @@ function fillSelects() {
     [1440, 1080, 720].filter(h => m && h < m.height).map(h => `<option value="${h}">${h}p (usa CPU)</option>`).join('');
   hs.value = [...hs.options].some(o => o.value === cur) ? cur : '0';
   const ms = $('#mbps'), curB = ms.value || String(cfg.mbps);
-  ms.innerHTML = [8, 12, 20, 30, 40, 50, 80].map(b => `<option value="${b}">${b} Mbps${b === 12 ? ' (recomendado)' : ''}</option>`).join('') +
+  ms.innerHTML = [4, 8, 12, 20, 30, 40, 50, 80].map(b => `<option value="${b}">${b} Mbps${b === 12 ? ' (recomendado)' : ''}</option>`).join('') +
     `<option value="0">Automático (≈${autoMbps()} Mbps)</option>`;
   ms.value = [...ms.options].some(o => o.value === curB) ? curB : '12';
 }
@@ -1685,6 +1703,7 @@ function watchAdd(code) {
   sessions.set(code, s);
   $('#tiles').appendChild(tile);
   tileMsg(s, `conectando em ${nameOf(code)}…`);
+  if (!cam && !mine) goWatchFocus(code, document.hasFocus()); // ver sendWatchFocus
   const ask = () => { if (sessions.get(code) === s && !s.pc) { askStream(s); s.timers.push(setTimeout(ask, 6000)); } };
   ask();
 }
@@ -1698,6 +1717,17 @@ function watchRemove(code, silent) {
   sessions.delete(code);
   if (!silent) layout();
 }
+
+// Quem transmite para sozinho se ninguém assistir com o app em foco por 5 min
+// (Configurações → Geral). Avisa cada tela que estou vendo quando o foco muda, e a cada
+// minuto, caso um aviso tenha se perdido numa queda da conexão.
+function sendWatchFocus() {
+  const on = document.hasFocus();
+  for (const s of sessions.values()) if (!s.cam && s.code !== S.code) goWatchFocus(s.code, on);
+}
+addEventListener('focus', sendWatchFocus);
+addEventListener('blur', sendWatchFocus);
+setInterval(sendWatchFocus, 60000);
 
 function tileMsg(s, t) { const m = s.tile.querySelector('.msg'); m.textContent = t; m.hidden = !t; }
 

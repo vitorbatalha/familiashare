@@ -131,6 +131,7 @@ type Service struct {
 	avOf     map[string]string    // último hash de foto anunciado por cada código
 	avAsked  map[string]time.Time // "código hash" → quando pedi a foto
 	avSent   map[string]time.Time // "código hash" → quando mandei a minha foto
+	as       autoStop             // parar a transmissão sozinho (ver autostop.go)
 }
 
 // SetAvatars liga as fotos de perfil (chame antes de Run).
@@ -148,6 +149,7 @@ func New(cfg config.Config, save func(config.Config), host Streamer, toUI func(m
 		requests: map[string]string{}, invites: map[string]string{},
 		keys: map[string]string{}, warned: map[string]bool{},
 		avOf: map[string]string{}, avAsked: map[string]time.Time{}, avSent: map[string]time.Time{},
+		as: autoStop{focus: map[string]bool{}},
 	}
 }
 
@@ -228,6 +230,7 @@ func (a *Service) tick() {
 			lastRoom = now
 			a.broadcastRoom()
 		}
+		a.autoStopTick(now)
 	}
 }
 
@@ -470,6 +473,8 @@ func (a *Service) onControl(src, t string, d json.RawMessage) {
 		}
 	case "fr-del":
 		a.removeFriendLocked(src)
+	case "focus": // quem assiste a minha tela: app em foco ou não (ver autostop.go)
+		a.onFocus(src, d)
 	case "ping", "pong":
 		if a.isFriend(src) {
 			a.lastSeen[src] = time.Now()

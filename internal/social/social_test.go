@@ -107,14 +107,27 @@ func (e *endpoint) SendCandidate(dst, owner string, c webrtc.ICECandidateInit) e
 /* ---------- transmissor falso ---------- */
 
 type fakeHost struct {
-	mu      sync.Mutex
-	watched []string
+	mu       sync.Mutex
+	watched  []string
+	live     bool     // transmitindo (só os testes de parada automática ligam)
+	watchers []string // quem aparece em Stats
 }
 
-func (h *fakeHost) Start(config.Config, stream.Signaler) error      { return nil }
-func (h *fakeHost) Update(config.Config)                            {}
-func (h *fakeHost) Stop()                                           {}
-func (h *fakeHost) Stats() stream.Stats                             { return stream.Stats{State: "idle"} }
+func (h *fakeHost) Start(config.Config, stream.Signaler) error { return nil }
+func (h *fakeHost) Update(config.Config)                       {}
+func (h *fakeHost) Stop() {
+	h.mu.Lock()
+	h.live = false
+	h.mu.Unlock()
+}
+func (h *fakeHost) Stats() stream.Stats {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !h.live {
+		return stream.Stats{State: "idle"}
+	}
+	return stream.Stats{State: "live", Watchers: h.watchers}
+}
 func (h *fakeHost) HandleUnwatch(string)                            {}
 func (h *fakeHost) HandleAnswer(string, string)                     {}
 func (h *fakeHost) HandleCandidate(string, webrtc.ICECandidateInit) {}

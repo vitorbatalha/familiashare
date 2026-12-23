@@ -201,6 +201,7 @@ sequenceDiagram
 | `offer` | transmissor → espectador | Oferta WebRTC (no `payload.sdp`). |
 | `unwatch` | espectador → transmissor | Parei de assistir. |
 | `bye` | transmissor → espectador | A transmissão acabou (ou o pedido foi recusado). |
+| `focus` | espectador → transmissor | (depois da 0.7.1) `{ "on": bool }`: o app de quem assiste está ou não em foco. Mandado ao começar a assistir, quando o foco muda e a cada 60 s. Quem transmite usa para "Parar a transmissão sozinho → Ninguém assistindo". Quem nunca mandou (versão antiga) conta como assistindo. |
 
 A resposta (`ANSWER`) e os candidatos ICE (`CANDIDATE`) usam os tipos próprios do PeerJS.
 Quem transmite **oferece** (é ele quem define codecs e bitrate); quem assiste responde

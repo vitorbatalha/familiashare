@@ -147,12 +147,17 @@ func main() {
 	tray = winapi.NewTray(hwnd, appName, instance,
 		func() winapi.CloseAction { return closeActions[svc.OnClose()] },
 		func() {
+			svc.SetHiddenInTray(true)
 			if svc.FirstTrayHide() {
 				tray.Notify(appName+" continua aberto", "Ele fica na barra de tarefas, nos ícones escondidos. Para sair, clique com o botão direito no ícone → Sair.")
 			}
 		},
 		w.Terminate)
-	tray.OnActivate = upd.CheckSoon // janela de volta: vê se saiu versão nova
+	tray.OnActivate = func() { // janela de volta: vê se saiu versão nova
+		svc.SetHiddenInTray(false)
+		upd.CheckSoon()
+	}
+	svc.SetNotifier(tray.Notify) // transmissão parada sozinha: avisa mesmo com o app escondido
 
 	bind(w, svc, upd, frame, tray.Notify, dataDir, images)
 	w.Navigate("http://" + ln.Addr().String() + "/")

@@ -54,6 +54,11 @@ type Config struct {
 	Audio   bool     `json:"audio"`
 	Exclude []string `json:"exclude"`
 	Camera  string   `json:"camera"` // câmera escolhida ("" = a padrão do Windows)
+
+	// parar a transmissão sozinho depois de 5 min (Configurações → Geral; ligados por padrão)
+	StopAlone     bool `json:"stopAlone"`     // sozinho na sala
+	StopUnwatched bool `json:"stopUnwatched"` // ninguém assistindo com o app em foco
+	StopInTray    bool `json:"stopInTray"`    // app escondido na bandeja
 }
 
 // Themes são os temas de cores do app; o primeiro é o padrão. As cores ficam na página
@@ -110,7 +115,8 @@ func Path(dir string) string { return filepath.Join(dir, "config.json") }
 
 // Load lê a config de dir (ou devolve os padrões, se não existir).
 func Load(dir string) Config {
-	c := Config{V: Version, Audio: true, FPS: 60, Mbps: 12, Codec: "h264", Encoder: "auto", RoomPublic: true}
+	c := Config{V: Version, Audio: true, FPS: 60, Mbps: 12, Codec: "h264", Encoder: "auto", RoomPublic: true,
+		StopAlone: true, StopUnwatched: true, StopInTray: true}
 	if b, err := os.ReadFile(Path(dir)); err == nil {
 		c.V = 0 // arquivo sem "v" é da versão 1
 		json.Unmarshal(b, &c)
