@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pion/rtcp"
 	"github.com/pion/webrtc/v4"
 	"github.com/vitorbatalha/familiashare/internal/config"
 	"github.com/vitorbatalha/familiashare/internal/stream"
@@ -42,8 +43,10 @@ type BenchResult struct {
 	GapP95ms  float64 `json:"gap_p95_ms"` // engasgos aparecem aqui
 	GapMaxms  float64 `json:"gap_max_ms"`
 	AudioKbps float64 `json:"audio_kbps"`
-	CPUApp    float64 `json:"cpu_app_pct"`    // % de um núcleo: o próprio app
-	CPUFFmpeg float64 `json:"cpu_ffmpeg_pct"` // % de um núcleo: processos FFmpeg
+	CPUApp    float64 `json:"cpu_app_pct"`     // % de um núcleo: o próprio app
+	CPUFFmpeg float64 `json:"cpu_ffmpeg_pct"`  // % de um núcleo: processos FFmpeg
+	Keyframes int     `json:"keyframes"`       // quadros-chave recebidos na medição (H.264)
+	KFAskMs   float64 `json:"kf_on_demand_ms"` // do PLI enviado no meio da medição até o quadro-chave chegar
 	Err       string  `json:"err,omitempty"`
 }
 
@@ -96,7 +99,10 @@ func runBench(dataDir string, secs int) {
 	sent0 := h.FramesSent()
 	app0, ff0 := winapi.ProcessCPUTime(), winapi.ChildrenCPUTime()
 	t0 := time.Now()
-	time.Sleep(time.Duration(secs) * time.Second)
+	// no meio da medição, pede um quadro-chave como um navegador faz ao começar a assistir
+	time.Sleep(time.Duration(secs) * time.Second / 2)
+	rx.sendPLI()
+	time.Sleep(time.Duration(secs) * time.Second / 2)
 	el := time.Since(t0).Seconds()
 	app1, ff1 := winapi.ProcessCPUTime(), winapi.ChildrenCPUTime()
 
@@ -158,6 +164,38 @@ type benchReceiver struct {
 	lastFrame time.Time
 	gaps      []float64
 	aBytes    int64
+
+	ssrc      uint32
+	keyframes int
+	inKey     bool      // dentro de um quadro-chave (até o marker)
+	pliAt     time.Time // quando o PLI foi enviado
+	kfAskMs   float64
+}
+
+// sendPLI pede um quadro-chave a quem transmite.
+func (r *benchReceiver) sendPLI() {
+	r.mu.Lock()
+	r.pliAt, r.kfAskMs = time.Now(), 0
+	ssrc := r.ssrc
+	r.mu.Unlock()
+	r.pc.WriteRTCP([]rtcp.Packet{&rtcp.PictureLossIndication{MediaSSRC: ssrc}})
+}
+
+// isKeyframeStart: com dump_extra, todo quadro-chave H.264 começa com o SPS (NAL 7);
+// FU-A (28) começando um IDR (5) também conta.
+func isKeyframeStart(pl []byte) bool {
+	if len(pl) < 2 {
+		return false
+	}
+	switch pl[0] & 0x1f {
+	case 7, 5:
+		return true
+	case 24: // STAP-A: primeiro NAL agregado
+		return len(pl) > 3 && (pl[3]&0x1f == 7 || pl[3]&0x1f == 5)
+	case 28:
+		return pl[1]&0x80 != 0 && pl[1]&0x1f == 5
+	}
+	return false
 }
 
 func (r *benchReceiver) onOffer(s *loopSignaler, sdp string) {
@@ -184,6 +222,17 @@ func (r *benchReceiver) onOffer(s *loopSignaler, sdp string) {
 				r.aBytes += int64(len(p.Payload))
 				r.mu.Unlock()
 				continue
+			}
+			r.ssrc = uint32(t.SSRC())
+			if !r.inKey && isKeyframeStart(p.Payload) {
+				r.inKey = true
+				r.keyframes++
+				if !r.pliAt.IsZero() && r.kfAskMs == 0 {
+					r.kfAskMs = float64(now.Sub(r.pliAt).Microseconds()) / 1000
+				}
+			}
+			if p.Marker {
+				r.inKey = false
 			}
 			r.vBytes += int64(len(p.Payload) + 12)
 			r.vPackets++
@@ -220,6 +269,7 @@ func (r *benchReceiver) reset() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.vBytes, r.vPackets, r.vLost, r.frames, r.aBytes = 0, 0, 0, 0, 0
+	r.keyframes = 0
 	r.gaps = nil
 	r.lastFrame = time.Time{}
 }
@@ -230,6 +280,7 @@ func (r *benchReceiver) fill(res *BenchResult, el float64) {
 	res.RecvFPS = float64(r.frames) / el
 	res.RecvMbps = float64(r.vBytes) * 8 / 1e6 / el
 	res.AudioKbps = float64(r.aBytes) * 8 / 1e3 / el
+	res.Keyframes, res.KFAskMs = r.keyframes, r.kfAskMs
 	if total := r.vPackets + r.vLost; total > 0 {
 		res.LossPct = float64(r.vLost) / float64(total) * 100
 	}
