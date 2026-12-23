@@ -123,7 +123,7 @@ func planTargets(excl map[string]bool, self uint32, procs map[uint32]procInfo, s
 		if !excl[p.name] {
 			continue
 		}
-		if pp, ok := procs[p.parent]; ok && excl[pp.name] && p.parent != pid {
+		if parent, ok := parentOf(procs, pid); ok && excl[procs[parent].name] {
 			continue // o pai também é excluído: a raiz é ele
 		}
 		roots = append(roots, pid)

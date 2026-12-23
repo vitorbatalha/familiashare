@@ -23,8 +23,9 @@ var (
 )
 
 type procInfo struct {
-	name   string // executável em minúsculas, ex.: "discord.exe"
-	parent uint32
+	name    string // executável em minúsculas, ex.: "discord.exe"
+	parent  uint32
+	created int64 // quando o processo começou (ns; 0 = não deu para saber)
 }
 
 // processes tira uma foto dos processos em execução.
@@ -38,41 +39,106 @@ func processes() map[uint32]procInfo {
 	var e windows.ProcessEntry32
 	e.Size = uint32(unsafe.Sizeof(e))
 	for err = windows.Process32First(snap, &e); err == nil; err = windows.Process32Next(snap, &e) {
-		m[e.ProcessID] = procInfo{strings.ToLower(windows.UTF16ToString(e.ExeFile[:])), e.ParentProcessID}
+		m[e.ProcessID] = procInfo{strings.ToLower(windows.UTF16ToString(e.ExeFile[:])), e.ParentProcessID, created(e.ProcessID)}
 	}
 	return m
+}
+
+// created é quando o processo pid começou (0 se não deu para abrir o processo).
+func created(pid uint32) int64 {
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return 0
+	}
+	defer windows.CloseHandle(h)
+	var c, e, k, u windows.Filetime
+	if windows.GetProcessTimes(h, &c, &e, &k, &u) != nil {
+		return 0
+	}
+	return c.Nanoseconds()
+}
+
+// parentOf devolve o pai de pid, se ele ainda existe. O Windows guarda só o NÚMERO do
+// processo que criou pid, e reaproveita números de processos que já fecharam: um pai
+// que começou depois do filho não é o pai de verdade. Sem essa conferência, um jogo
+// aberto depois do Discord podia herdar o número do Update.exe (que abre o Discord e
+// fecha) e parecer "pai" do Discord, e então ficava fora da captura — o som do jogo
+// sumia ao silenciar o Discord. O mesmo valia para números reaproveitados pelo FFmpeg do
+// próprio app, que reinicia com frequência.
+func parentOf(procs map[uint32]procInfo, pid uint32) (uint32, bool) {
+	p, ok := procs[pid]
+	if !ok || p.parent == 0 || p.parent == pid {
+		return 0, false
+	}
+	pp, ok := procs[p.parent]
+	if !ok || (p.created != 0 && pp.created != 0 && pp.created > p.created) {
+		return 0, false
+	}
+	return p.parent, true
 }
 
 // ancestors devolve a cadeia de pais de pid (sem incluir pid).
 func ancestors(procs map[uint32]procInfo, pid uint32) []uint32 {
 	var out []uint32
 	for i := 0; i < 32; i++ {
-		p, ok := procs[pid]
-		if !ok || p.parent == 0 || p.parent == pid {
+		parent, ok := parentOf(procs, pid)
+		if !ok {
 			break
 		}
-		if _, ok := procs[p.parent]; !ok {
-			break
-		}
-		pid = p.parent
+		pid = parent
 		out = append(out, pid)
 	}
 	return out
 }
 
-// sessionPIDs lista os processos com sessão de áudio no dispositivo de saída padrão.
+// sessionPIDs lista os processos com sessão de áudio em qualquer dispositivo de saída
+// ativo. Antes só o padrão era olhado: com apps excluídos, um jogo tocando em outro
+// dispositivo (um fone escolhido no próprio jogo, por exemplo) ficava sem som.
 // Precisa rodar numa thread com COM inicializado.
 func sessionPIDs() ([]uint32, error) {
-	var dev, mgr, senum uintptr
 	enum, err := winapi.CoCreateInstance(&clsidMMDeviceEnumerator, &iidIMMDeviceEnumerator)
 	if err != nil {
 		return nil, err
 	}
 	defer winapi.Release(enum)
-	if r, _, _ := syscall.SyscallN(winapi.VT(enum, 4), enum, 0, 0, uintptr(unsafe.Pointer(&dev))); int32(r) < 0 {
-		return nil, winapi.HRErr(r, "GetDefaultAudioEndpoint")
+	var coll uintptr
+	// EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)
+	if r, _, _ := syscall.SyscallN(winapi.VT(enum, 3), enum, 0, 1, uintptr(unsafe.Pointer(&coll))); int32(r) < 0 {
+		return nil, winapi.HRErr(r, "EnumAudioEndpoints")
 	}
-	defer winapi.Release(dev)
+	defer winapi.Release(coll)
+	var n uint32
+	syscall.SyscallN(winapi.VT(coll, 3), coll, uintptr(unsafe.Pointer(&n)))
+	seen := map[uint32]bool{}
+	var pids []uint32
+	var lastErr error
+	for i := uint32(0); i < n; i++ {
+		var dev uintptr
+		if r, _, _ := syscall.SyscallN(winapi.VT(coll, 4), coll, uintptr(i), uintptr(unsafe.Pointer(&dev))); int32(r) < 0 {
+			continue
+		}
+		ps, err := deviceSessionPIDs(dev)
+		winapi.Release(dev)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		for _, p := range ps {
+			if !seen[p] {
+				seen[p] = true
+				pids = append(pids, p)
+			}
+		}
+	}
+	if len(pids) == 0 && lastErr != nil {
+		return nil, lastErr
+	}
+	return pids, nil
+}
+
+// deviceSessionPIDs lista os processos com sessão de áudio num dispositivo.
+func deviceSessionPIDs(dev uintptr) ([]uint32, error) {
+	var mgr, senum uintptr
 	if r, _, _ := syscall.SyscallN(winapi.VT(dev, 3), dev, uintptr(unsafe.Pointer(&iidIAudioSessionManager2)), 0x17, 0, uintptr(unsafe.Pointer(&mgr))); int32(r) < 0 {
 		return nil, winapi.HRErr(r, "Activate SessionManager2")
 	}
