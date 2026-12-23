@@ -8,6 +8,33 @@ seguem 0.x.y: **x** sobe em mudanças relevantes, **y** em ajustes e consertos m
 
 ## [Não lançado]
 
+## [0.8.0] — 2026-12-22
+
+### Adicionado
+- A transmissão para sozinha quando você esquece a tela ligada: depois de 5 minutos
+  sozinho na sala, sem ninguém assistindo com o familiashare aberto na frente, ou com o
+  seu app minimizado para a bandeja do sistema. O app avisa quando isso acontece. As três
+  opções vêm ligadas, e você pode desligar cada uma em Configurações → Geral.
+- Nova opção de bitrate de 4 Mbps nas configurações da transmissão, caso a transmissão
+  esteja pesando na sua internet. Ainda deve ter uma qualidade boa (semelhante ou superior
+  ao Discord) e vai pesar consideravelmente menos, principalmente em salas com muitas
+  pessoas. O padrão continua o mesmo (12 Mbps).
+
+### Alterado
+- A transmissão gasta bem menos internet quando a tela está parada.
+- Em placas de vídeo AMD, a transmissão começa até 8 segundos mais rápido.
+- As configurações ficaram mais enxutas.
+
+### Corrigido
+- Ao dar alt-tab num jogo em tela cheia, quem assistia ficava uns 8 segundos com a
+  imagem parada. Agora a imagem volta quase na hora.
+- Silenciar o Discord (ou outro app) às vezes tirava também o som dos jogos e de outros
+  programas da transmissão. Agora só o app escolhido fica de fora.
+- Com um app silenciado, o som de programas que tocam em outro fone ou caixa de som não
+  ia para a transmissão. Agora vai.
+- Em Configurações → Aparência, os temas às vezes ficavam esticados, um por linha, depois
+  de abrir as Novidades.
+
 ## [0.7.1] — 2026-12-01
 
 ### Corrigido
@@ -145,7 +172,8 @@ seguem 0.x.y: **x** sobe em mudanças relevantes, **y** em ajustes e consertos m
 - Excluir áudio de certos apps na transmissão (ex.: Discord, para evitar eco).
 - Atualização automática.
 
-[Não lançado]: https://github.com/vitorbatalha/familiashare/compare/v0.7.1...HEAD
+[Não lançado]: https://github.com/vitorbatalha/familiashare/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/vitorbatalha/familiashare/releases/tag/v0.8.0
 [0.7.1]: https://github.com/vitorbatalha/familiashare/releases/tag/v0.7.1
 [0.7.0]: https://github.com/vitorbatalha/familiashare/releases/tag/v0.7.0
 [0.6.1]: https://github.com/vitorbatalha/familiashare/releases/tag/v0.6.1

@@ -62,9 +62,14 @@ flowchart LR
    de sequência e timestamp (cada conexão começa do zero).
 3. **Pacer.** Quadros-chave chegam em rajadas grandes; o *pacer* (token bucket a 3× o
    bitrate) espalha os pacotes para não estourar buffers de roteador.
-4. **Quem entra no meio.** Um quadro-chave é forçado a cada 2 s, para quem começa a
-   assistir ver imagem rapidamente. Perdas são recuperadas por NACK (o Pion guarda os
-   últimos 8192 pacotes).
+4. **Quadro-chave sob demanda.** Quem começa a assistir (ou perde pacotes que o NACK não
+   recupera; o Pion guarda os últimos 8192) pede um quadro-chave por RTCP (PLI/FIR). O
+   FFmpeg não aceita esse pedido com o encoder rodando, mas sempre começa com um
+   quadro-chave: o Host reinicia o FFmpeg (~0,2 s de imagem parada para quem já
+   assistia), no máximo uma vez a cada 3 s. O navegador repete o pedido até a imagem
+   chegar; as repetições no primeiro segundo são ignoradas. Fora isso, um quadro-chave de
+   segurança a cada 10 s. Antes era um a cada 2 s, sempre; numa tela parada eles eram
+   ~70% do tráfego.
 
 O áudio segue o mesmo caminho: WASAPI → PCM → FFmpeg (Opus 256 kbps estéreo) → RTP.
 
@@ -141,6 +146,24 @@ Coisas que custaram caro para descobrir; leia antes de mexer nessas partes.
 - **Processos filhos.** O FFmpeg roda dentro de um *Job object* que o Windows encerra junto
   com o app, mesmo se ele fechar de repente.
 - **PeerJS** derruba quem foge do formato dele ([PROTOCOL.md](PROTOCOL.md)).
+- **H.264 na AMD sem cópia não funciona.** O `h264_amf` recusa a textura BGRA do ddagrab
+  (`SubmitInput() failed with error 18`, AMF_DIRECTX_FAILED), em RX 7600 e RX 9070; o
+  `av1_amf` e o `hevc_amf` aceitam. Nenhum conversor na GPU resolveu (`scale_d3d11`,
+  `vpp_amf`, `hwmap` falham), e a captura da própria AMD (`vsrc_amf`) não desenha o
+  cursor. Por isso H.264 na AMD vai direto pelo caminho via CPU (~20% de um núcleo
+  contra ~4% sem cópia).
+- **Número de processo reaproveitado.** O "pai" de um processo (Toolhelp) é só um número, e
+  o Windows reaproveita números de processos que fecharam. O Update.exe abre o Discord e
+  fecha; um jogo aberto depois podia herdar o número e parecer pai do Discord, ficando
+  fora da captura ao silenciar o Discord. `parentOf` (audio/procs.go) só aceita um pai que
+  começou antes do filho. As sessões de áudio agora vêm de todos os dispositivos de saída
+  ativos, não só do padrão. Os "sons do sistema" (sessão sem processo) continuam fora
+  quando há apps silenciados: não há árvore de processos para incluir.
+- **FFmpeg que sai precisa ser percebido na hora.** No alt-tab de um jogo em tela cheia o
+  ddagrab perde o acesso à tela (`AcquireNextFrame failed: 887a0026`) e o FFmpeg sai. O
+  app só percebia pelo prazo de leitura do UDP (8 s), e quem assistia ficava 8 s com a
+  imagem parada; agora a porta é fechada quando o processo termina (~0,2 s), e o mesmo
+  pipeline é tentado de novo por ~5 s enquanto a tela termina de trocar de modo.
 - **Conexão zumbi com o PeerJS.** Depois de a rede cair ou o PC dormir, o WebSocket pode
   continuar parecendo aberto sem entregar nada: a pessoa some para os amigos e eles para
   ela, sem aviso. Por isso há prazo de leitura renovado por *ping/pong* e a conexão é
