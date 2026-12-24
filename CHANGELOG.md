@@ -8,6 +8,13 @@ seguem 0.x.y: **x** sobe em mudanças relevantes, **y** em ajustes e consertos m
 
 ## [Não lançado]
 
+## [0.8.1] — 2026-12-24
+
+### Corrigido
+- Assistir a um amigo na segunda tela enquanto você joga ou usa outro programa não faz
+  mais a transmissão dele parar depois de 5 minutos. Agora basta o familiashare estar
+  aparecendo na tela.
+
 ## [0.8.0] — 2026-12-22
 
 ### Adicionado
@@ -172,7 +179,8 @@ seguem 0.x.y: **x** sobe em mudanças relevantes, **y** em ajustes e consertos m
 - Excluir áudio de certos apps na transmissão (ex.: Discord, para evitar eco).
 - Atualização automática.
 
-[Não lançado]: https://github.com/vitorbatalha/familiashare/compare/v0.8.0...HEAD
+[Não lançado]: https://github.com/vitorbatalha/familiashare/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/vitorbatalha/familiashare/releases/tag/v0.8.1
 [0.8.0]: https://github.com/vitorbatalha/familiashare/releases/tag/v0.8.0
 [0.7.1]: https://github.com/vitorbatalha/familiashare/releases/tag/v0.7.1
 [0.7.0]: https://github.com/vitorbatalha/familiashare/releases/tag/v0.7.0

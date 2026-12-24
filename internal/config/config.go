@@ -57,7 +57,7 @@ type Config struct {
 
 	// parar a transmissão sozinho depois de 5 min (Configurações → Geral; ligados por padrão)
 	StopAlone     bool `json:"stopAlone"`     // sozinho na sala
-	StopUnwatched bool `json:"stopUnwatched"` // ninguém assistindo com o app em foco
+	StopUnwatched bool `json:"stopUnwatched"` // ninguém assistindo com o app à vista
 	StopInTray    bool `json:"stopInTray"`    // app escondido na bandeja
 }
 

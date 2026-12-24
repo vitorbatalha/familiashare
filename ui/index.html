@@ -1703,7 +1703,7 @@ function watchAdd(code) {
   sessions.set(code, s);
   $('#tiles').appendChild(tile);
   tileMsg(s, `conectando em ${nameOf(code)}…`);
-  if (!cam && !mine) goWatchFocus(code, document.hasFocus()); // ver sendWatchFocus
+  if (!cam && !mine) goWatching(code); // ver sendWatching
   const ask = () => { if (sessions.get(code) === s && !s.pc) { askStream(s); s.timers.push(setTimeout(ask, 6000)); } };
   ask();
 }
@@ -1718,16 +1718,15 @@ function watchRemove(code, silent) {
   if (!silent) layout();
 }
 
-// Quem transmite para sozinho se ninguém assistir com o app em foco por 5 min
-// (Configurações → Geral). Avisa cada tela que estou vendo quando o foco muda, e a cada
-// minuto, caso um aviso tenha se perdido numa queda da conexão.
-function sendWatchFocus() {
-  const on = document.hasFocus();
-  for (const s of sessions.values()) if (!s.cam && s.code !== S.code) goWatchFocus(s.code, on);
+// Quem transmite para sozinho se ninguém assistir com o app à vista por 5 min
+// (Configurações → Geral). O Go confere se a janela aparece na tela, mesmo sem foco. Avisa
+// quando o foco muda e a cada minuto (cobrir a janela com outra não gera evento nenhum).
+function sendWatching() {
+  for (const s of sessions.values()) if (!s.cam && s.code !== S.code) goWatching(s.code);
 }
-addEventListener('focus', sendWatchFocus);
-addEventListener('blur', sendWatchFocus);
-setInterval(sendWatchFocus, 60000);
+addEventListener('focus', sendWatching);
+addEventListener('blur', sendWatching);
+setInterval(sendWatching, 60000);
 
 function tileMsg(s, t) { const m = s.tile.querySelector('.msg'); m.textContent = t; m.hidden = !t; }
 
