@@ -45,7 +45,7 @@ func TestAutoStopAlone(t *testing.T) {
 	}
 }
 
-func TestAutoStopUnwatchedUsesFocus(t *testing.T) {
+func TestAutoStopUnwatchedUsesVisibility(t *testing.T) {
 	t0 := time.Now()
 	// alguém na sala, sem assistir
 	a := autoStopSvc("bia")
@@ -55,29 +55,29 @@ func TestAutoStopUnwatchedUsesFocus(t *testing.T) {
 	// assistindo, versão antiga (nunca mandou "focus"): conta como assistindo
 	a = autoStopSvc("bia")
 	if msg := run(a, t0, autoStopAfter+time.Minute, "bia"); msg != "" {
-		t.Errorf("quem assiste sem avisar o foco conta como assistindo: %q", msg)
+		t.Errorf("quem assiste sem avisar conta como assistindo: %q", msg)
 	}
-	// assistindo com o app fora de foco
+	// assistindo com o app escondido
 	a = autoStopSvc("bia")
-	a.onFocus("bia", json.RawMessage(`{"on":false}`))
+	a.onFocus("bia", json.RawMessage(`{"on":false,"vis":true}`))
 	if msg := run(a, t0, autoStopAfter+time.Second, "bia"); !strings.Contains(msg, "ninguém assistiu") {
-		t.Errorf("app fora de foco não conta como assistindo, veio %q", msg)
+		t.Errorf("app escondido não conta como assistindo, veio %q", msg)
 	}
-	// voltar o foco no meio zera a contagem
+	// voltar a aparecer no meio zera a contagem
 	a = autoStopSvc("bia")
-	a.onFocus("bia", json.RawMessage(`{"on":false}`))
+	a.onFocus("bia", json.RawMessage(`{"on":false,"vis":true}`))
 	run(a, t0, 4*time.Minute, "bia")
-	a.onFocus("bia", json.RawMessage(`{"on":true}`))
+	a.onFocus("bia", json.RawMessage(`{"on":true,"vis":true}`))
 	a.checkAutoStop(t0.Add(4*time.Minute+time.Second), true, []string{"bia"})
-	a.onFocus("bia", json.RawMessage(`{"on":false}`))
+	a.onFocus("bia", json.RawMessage(`{"on":false,"vis":true}`))
 	if msg := run(a, t0.Add(4*time.Minute+2*time.Second), 4*time.Minute, "bia"); msg != "" {
-		t.Errorf("a contagem deveria recomeçar quando o foco volta: %q", msg)
+		t.Errorf("a contagem deveria recomeçar quando o app volta a aparecer: %q", msg)
 	}
 	// "focus" de quem não está na sala é ignorado
 	a = autoStopSvc("bia")
-	a.onFocus("estranho", json.RawMessage(`{"on":false}`))
+	a.onFocus("estranho", json.RawMessage(`{"on":false,"vis":true}`))
 	if _, ok := a.as.focus["estranho"]; ok {
-		t.Error("foco de quem não está na sala não pode ser guardado")
+		t.Error("aviso de quem não está na sala não pode ser guardado")
 	}
 }
 
@@ -104,8 +104,8 @@ func TestFocusMessageReachesStreamer(t *testing.T) {
 	ana.CreateRoom(true)
 	beto.Join(ana.code)
 	eventually(t, "Beto na sala", func() bool { return roomMembers(ana) == 2 })
-	beto.WatchFocus(ana.code, false)
-	eventually(t, "Ana sabe que o app do Beto está fora de foco", func() bool {
+	beto.WatchShown(ana.code, false)
+	eventually(t, "Ana sabe que o app do Beto não está à vista", func() bool {
 		ana.mu.Lock()
 		defer ana.mu.Unlock()
 		on, ok := ana.as.focus[beto.code]
@@ -170,4 +170,14 @@ func TestAutoStopEndToEnd(t *testing.T) {
 	}
 	eventually(t, "Beto vê que a Ana parou", func() bool { return !streaming(beto) })
 	eventually(t, "Ana é avisada no app", hasNotice(ana, "ninguém assistiu"))
+}
+
+// Regressão: a 0.8.0 avisa o foco. Assistindo na segunda tela com um jogo em foco, ela
+// manda "não" sem "vis", e a transmissão parava com a pessoa olhando.
+func TestAutoStopIgnoresFocusFrom080(t *testing.T) {
+	a := autoStopSvc("bia")
+	a.onFocus("bia", json.RawMessage(`{"on":false}`))
+	if msg := run(a, time.Now(), autoStopAfter+time.Minute, "bia"); msg != "" {
+		t.Errorf("sem foco não quer dizer que não está assistindo: %q", msg)
+	}
 }

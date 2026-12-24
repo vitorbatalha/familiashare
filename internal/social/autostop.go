@@ -1,13 +1,15 @@
 package social
 
 // Parar a transmissão sozinho (Configurações → Geral, ligados por padrão): depois de
-// autoStopAfter sozinho na sala, sem ninguém assistindo com o app em foco, ou com o app
+// autoStopAfter sozinho na sala, sem ninguém assistindo com o app à vista, ou com o app
 // escondido na bandeja. Evita transmitir à toa, gastando o upload e a GPU, quando a
 // pessoa esqueceu a tela ligada.
 //
-// "Assistindo com o app em foco": quem assiste avisa (mensagem "focus") quando o app
-// dele ganha ou perde o foco. Quem nunca avisou (versões até a 0.7.1) conta como
-// assistindo, para a transmissão nunca parar por engano.
+// "Assistindo com o app à vista": quem assiste avisa (mensagem "focus") se a janela dele
+// aparece na tela, mesmo sem foco (ver winapi.WindowShown). Quem nunca avisou (até a
+// 0.7.1) conta como assistindo, para a transmissão nunca parar por engano. A 0.8.0 avisava
+// o foco, e quem assistia na segunda tela enquanto jogava parecia ausente: o "não" dela
+// (sem "vis") também não vale.
 
 import (
 	"encoding/json"
@@ -20,7 +22,7 @@ const autoStopAfter = 5 * time.Minute
 type autoStop struct {
 	alone, unwatched, hidden time.Time       // desde quando cada condição vale (zero = não vale)
 	inTray                   bool            // janela escondida na bandeja
-	focus                    map[string]bool // espectador → app em foco (ausente = conta como assistindo)
+	focus                    map[string]bool // espectador → app à vista (ausente = conta como assistindo)
 	notify                   func(title, text string)
 }
 
@@ -56,23 +58,25 @@ func (a *Service) SetAutoStop(kind string, on bool) {
 	a.persist()
 }
 
-// WatchFocus avisa a quem transmite (owner) se o app desta pessoa está em foco enquanto
-// ela assiste a tela dele. A página chama ao começar a assistir, quando o foco muda e
-// de tempos em tempos.
-func (a *Service) WatchFocus(owner string, on bool) {
-	a.net.Send(owner, "focus", map[string]bool{"on": on})
+// WatchShown avisa a quem transmite (owner) se a janela desta pessoa está à vista enquanto
+// ela assiste a tela dele. A página chama ao começar a assistir, quando o foco muda e de
+// tempos em tempos. O nome da mensagem é de quando ela levava o foco (0.8.0), que lê só o
+// "on": por isso quem ainda transmite nela também passa a receber a informação certa.
+func (a *Service) WatchShown(owner string, shown bool) {
+	a.net.Send(owner, "focus", map[string]bool{"on": shown, "vis": true})
 }
 
-// onFocus registra o foco de um espectador (com a.mu travado).
+// onFocus registra se um espectador tem o app à vista (com a.mu travado).
 func (a *Service) onFocus(src string, d json.RawMessage) {
 	if a.room == nil || a.room.member(src) == nil {
 		return
 	}
 	var x struct {
-		On bool `json:"on"`
+		On  bool `json:"on"`
+		Vis bool `json:"vis"` // "on" fala da janela à vista, e não do foco (depois da 0.8.0)
 	}
 	if json.Unmarshal(d, &x) == nil {
-		a.as.focus[src] = x.On
+		a.as.focus[src] = x.On || !x.Vis
 	}
 }
 

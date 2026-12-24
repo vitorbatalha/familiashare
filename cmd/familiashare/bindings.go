@@ -84,7 +84,8 @@ func bind(w webview2.WebView, svc *social.Service, upd *update.Updater, frame *w
 	// preferências do app
 	w.Bind("goSetOnClose", func(v string) { svc.SetOnClose(v) })
 	w.Bind("goSetAutoStop", func(kind string, on bool) { svc.SetAutoStop(kind, on) })
-	w.Bind("goWatchFocus", func(owner string, on bool) { go svc.WatchFocus(owner, on) })
+	// estou assistindo owner: avisa se a janela está à vista (mesmo sem foco, na segunda tela)
+	w.Bind("goWatching", func(owner string) { go func() { svc.WatchShown(owner, winapi.WindowShown(hwnd)) }() })
 	// tema: a página manda o nome (salvo), se é escuro e a cor da borda ("#rrggbb")
 	w.Bind("goSetTheme", func(name string, dark bool, border string) {
 		svc.SetTheme(name)
