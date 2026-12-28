@@ -111,7 +111,7 @@ PeerJS oficial enviaria. Por isso toda mensagem imita uma "media connection" do 
 | `type` | `OFFER`, `ANSWER` ou `CANDIDATE` (os únicos que o servidor repassa). Mensagens de controle vão como `OFFER`. |
 | `payload.type` | sempre `"media"` (exigido pelo servidor). |
 | `payload.connectionId` | identifica **a transmissão de quem** a mensagem trata: `mc_<código do dono da transmissão>`. Necessário porque duas pessoas podem assistir uma à outra ao mesmo tempo. |
-| `payload.sdp` | obrigatório em `OFFER`/`ANSWER`. Mensagens de controle levam um SDP vazio de enfeite. |
+| `payload.sdp` | obrigatório em `OFFER`/`ANSWER`. Mensagens de controle levam um SDP completo, mas sem mídia (`v`, `o`, `s` e `t`). Até a 0.8.1 era só `v=0`, que o servidor passou a recusar em 27/12/2026, derrubando a conexão. |
 | `payload.t` | tipo da mensagem de controle (tabela abaixo). Ausente em `ANSWER`/`CANDIDATE`. |
 | `payload.d` | dados da mensagem de controle (JSON, opcional). |
 
