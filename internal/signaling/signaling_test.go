@@ -5,8 +5,11 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/pion/sdp/v3"
 	"github.com/pion/webrtc/v4"
 )
 
@@ -211,5 +214,36 @@ func TestExpireIsNotVerified(t *testing.T) {
 	// EXPIRE é gerado pelo servidor (o destino está offline), nunca vem assinado
 	if receive(t, "bbbbbbbb", wireMsg{Type: "EXPIRE", Src: Prefix + "aaaaaaaa"}) == nil {
 		t.Error("EXPIRE deveria chegar")
+	}
+}
+
+// Regressão: em 27/12/2026 o servidor passou a derrubar quem manda SDP sem as linhas
+// obrigatórias (v, o, s, t), e ninguém mais ficava online.
+func TestControlSDPIsComplete(t *testing.T) {
+	var s sdp.SessionDescription
+	if err := s.UnmarshalString(controlPayload("ping", nil).SDP.SDP); err != nil {
+		t.Fatalf("SDP inválido: %v", err)
+	}
+	for _, l := range []string{"v=", "\r\no=", "\r\ns=", "\r\nt="} {
+		if !strings.Contains(emptySDP, l) {
+			t.Errorf("falta a linha %q", strings.TrimSpace(l))
+		}
+	}
+	if len(s.MediaDescriptions) != 0 {
+		t.Error("mensagem de controle não anuncia mídia")
+	}
+}
+
+func TestReconnectWaitGrowsWhenServerRefuses(t *testing.T) {
+	if w := reconnectWait(0); w != 500*time.Millisecond {
+		t.Errorf("queda comum deveria voltar logo, veio %s", w)
+	}
+	for i := 1; i < 100; i++ {
+		if a, b := reconnectWait(i-1), reconnectWait(i); b < a || b > 30*time.Second {
+			t.Fatalf("queda %d: %s depois de %s", i, b, a)
+		}
+	}
+	if w := reconnectWait(50); w != 30*time.Second {
+		t.Errorf("recusas seguidas deveriam chegar a 30 s, veio %s", w)
 	}
 }

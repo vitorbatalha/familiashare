@@ -66,7 +66,10 @@ type Payload struct {
 	S            string                   `json:"s,omitempty"` // assinatura da mensagem (ver signedData)
 }
 
-const emptySDP = "v=0\r\n"
+// emptySDP é o SDP das mensagens de controle: completo (v, o, s e t são obrigatórios, RFC
+// 8866), mas sem mídia nenhuma. Até a 0.8.1 era só "v=0", e em 27/12/2026 o servidor passou
+// a derrubar quem manda SDP incompleto: ninguém mais ficava online.
+const emptySDP = "v=0\r\no=- 0 0 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\n"
 
 // Message é uma mensagem recebida, já com o código (sem prefixo) de quem enviou.
 type Message struct {
@@ -332,6 +335,7 @@ func Start(me string, key ed25519.PrivateKey, onMsg func(Message), onOpen func()
 
 func (n *Node) loop() {
 	var fails dialFailures
+	drops := 0 // quedas seguidas logo depois de conectar
 	for {
 		c, err := dial(Prefix+n.me, n.token)
 		if err != nil {
@@ -354,7 +358,8 @@ func (n *Node) loop() {
 		c.listen(n.dispatch)
 		n.onOpen()
 		<-c.done
-		log.Printf("sinalização: conexão caiu após %s: %v", time.Since(since).Round(time.Second), c.why)
+		lived := time.Since(since)
+		log.Printf("sinalização: conexão caiu após %s: %v", lived.Round(time.Second), c.why)
 		n.mu.Lock()
 		n.c = nil
 		n.mu.Unlock()
@@ -367,9 +372,26 @@ func (n *Node) loop() {
 			time.Sleep(retryTaken)
 			continue
 		}
-		n.setStatus("reconectando…")
-		time.Sleep(500 * time.Millisecond)
+		if drops++; lived >= dropSoon {
+			drops = 0
+		}
+		if drops >= 3 {
+			n.setStatus("o servidor está recusando a conexão · tentando…")
+		} else {
+			n.setStatus("reconectando…")
+		}
+		time.Sleep(reconnectWait(drops))
 	}
+}
+
+// dropSoon: uma conexão que cai antes disso conta como recusada pelo servidor.
+const dropSoon = 15 * time.Second
+
+// reconnectWait é a espera antes de reconectar depois de drops quedas seguidas logo após
+// conectar. Uma queda comum volta em 0,5 s. Se o servidor aceita e derruba em seguida (como
+// em 27/12/2026), a espera dobra até 30 s, em vez de insistir uma vez por segundo.
+func reconnectWait(drops int) time.Duration {
+	return min(500*time.Millisecond<<min(drops, 6), 30*time.Second)
 }
 
 // dialFailures registra falhas seguidas ao conectar sem encher o log: cada erro diferente
