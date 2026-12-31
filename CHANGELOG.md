@@ -8,6 +8,12 @@ seguem 0.x.y: **x** sobe em mudanças relevantes, **y** em ajustes e consertos m
 
 ## [Não lançado]
 
+## [0.9.0] — 2026-12-30
+
+### Corrigido
+- O familiashare voltou a conectar. Agora ele usa um servidor próprio, no lugar do PeerJS,
+  que parou de aceitar o app. Todos precisam atualizar para voltar a se ver.
+
 ## [0.8.2] — 2026-12-27
 
 ### Corrigido
@@ -184,7 +190,8 @@ seguem 0.x.y: **x** sobe em mudanças relevantes, **y** em ajustes e consertos m
 - Excluir áudio de certos apps na transmissão (ex.: Discord, para evitar eco).
 - Atualização automática.
 
-[Não lançado]: https://github.com/vitorbatalha/familiashare/compare/v0.8.2...HEAD
+[Não lançado]: https://github.com/vitorbatalha/familiashare/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/vitorbatalha/familiashare/releases/tag/v0.9.0
 [0.8.2]: https://github.com/vitorbatalha/familiashare/releases/tag/v0.8.2
 [0.8.1]: https://github.com/vitorbatalha/familiashare/releases/tag/v0.8.1
 [0.8.0]: https://github.com/vitorbatalha/familiashare/releases/tag/v0.8.0
