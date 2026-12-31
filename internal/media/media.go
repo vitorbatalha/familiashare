@@ -29,9 +29,9 @@ const (
 	MaxThemeBytes  = 8 << 20
 	MaxThemeSide   = 4096
 	MaxAvatarBytes = 24 << 10 // foto recebida de um amigo (versões até a 0.7.0 aceitavam até isso)
-	// MaxMyAvatarBytes é o limite da minha foto, a que este app envia. O servidor público do
-	// PeerJS derruba quem manda uma mensagem de mais de ~20 KB, e a foto vai em base64
-	// (+33%) com o resto da mensagem: 13 KB de JPEG dão uns 18 KB.
+	// MaxMyAvatarBytes é o limite da minha foto, a que este app envia. Vem do limite
+	// do servidor antigo (~20 KB por mensagem, com a foto em base64); o nosso aceita mais,
+	// mas ela é mandada a cada amigo e não precisa ser maior.
 	MaxMyAvatarBytes = 13 << 10
 	MaxAvatarSide    = 256
 )

@@ -71,8 +71,9 @@ Os testes não precisam de rede, GPU nem janela. Destaques:
 
 - `internal/social`: vários apps ligados por um servidor de sinalização falso, em memória
   (amizade, salas públicas/particulares, quem pode assistir).
-- `internal/signaling`: garante que as mensagens saem no formato que o servidor PeerJS
-  aceita (ele derruba quem envia outra coisa).
+- `internal/signaling`: formato e assinatura das mensagens, conexão que cai e volta. Com
+  `FAMILIASHARE_SERVER` apontando para o servidor local, testa também o
+  [servidor](server/README.md) de verdade.
 - `internal/audio`: a decisão de quais apps capturar (ex.: excluir o Discord e o próprio app).
 - `internal/stream`: escolha do encoder e parâmetros do FFmpeg (incluindo a regressão do
   quadro-chave da AMD).

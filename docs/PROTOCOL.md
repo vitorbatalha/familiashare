@@ -1,9 +1,9 @@
 # Protocolo entre apps
 
-Os apps não têm servidor próprio. Para se encontrar e combinar as conexões eles usam o
-servidor público de sinalização do [PeerJS](https://peerjs.com) (`wss://0.peerjs.com/peerjs`),
-que só repassa mensagens pequenas entre quem está conectado. O vídeo e o áudio vão
-direto entre os PCs, por WebRTC.
+Para se encontrar e combinar as conexões, os apps usam um servidor próprio
+([`server/`](../server)), que só repassa mensagens pequenas entre quem está conectado. O
+vídeo e o áudio vão direto entre os PCs, por WebRTC. Até a 0.8.2 era o servidor público do
+PeerJS, que em 30/12/2026 passou a recusar o app; versões antigas não conectam mais.
 
 Código: [`internal/signaling`](../internal/signaling/signaling.go) (envelope e conexão) e
 [`internal/social`](../internal/social/social.go) (o que cada mensagem significa).
@@ -16,18 +16,14 @@ Código: [`internal/signaling`](../internal/signaling/signaling.go) (envelope e 
 
 Cada instalação tem um **código de amigo** de 8 caracteres (alfabeto sem letras/números
 ambíguos: `abcdefghjkmnpqrstuvwxyz23456789`), gerado na primeira execução e salvo no
-`config.json`. No servidor PeerJS o id é `telau-<código>` — o prefixo vem do nome antigo
+`config.json`. No servidor o id é `telau-<código>` — o prefixo vem do nome antigo
 do projeto e **não pode mudar** sem quebrar a comunicação com versões anteriores.
 
 Se o servidor responder `ID-TAKEN` (o mesmo código já está conectado, ex.: o app aberto
 duas vezes), o app avisa e tenta de novo.
 
-**Token (depois da 0.7.0).** Na conexão vai também um `token`. O servidor só entrega o ID
-a quem vier com o mesmo token da conexão que ele já tem; com outro, responde `ID-TAKEN`.
-Até a 0.7.0 o token era sorteado a cada conexão, então, quando a conexão caía sem o
-servidor perceber (rede, suspensão, o próprio servidor), ele respondia `ID-TAKEN` por 60 a
-90 s, até dar a conexão velha como morta — e a pessoa ficava offline para todos nesse
-tempo, mesmo reabrindo o app. Agora o token é fixo, derivado da chave privada
+**Token.** Na conexão vai também um `token`. O servidor só entrega o ID a quem vier com o
+mesmo token da conexão que ele já tem; com outro, responde `ID-TAKEN`. O token é fixo, derivado da chave privada
 (`stableToken` em [signaling.go](../internal/signaling/signaling.go), um hash que não
 revela a chave): ao reconectar, o servidor passa o ID para a conexão nova na hora e manda
 `ID-TAKEOVER` para a velha. Se um app recebe `ID-TAKEOVER` na conexão em uso, outro app com
@@ -51,7 +47,7 @@ Toda mensagem enviada leva, no payload:
 | `k` | chave pública de quem envia (base64, 32 bytes) |
 | `s` | assinatura Ed25519 (base64) dos dados abaixo |
 
-O servidor (Node.js) relê e reescreve o JSON, mudando a ordem dos campos e os escapes. Por
+O servidor (JavaScript) relê e reescreve o JSON, mudando a ordem dos campos e os escapes. Por
 isso a assinatura não cobre os bytes recebidos. Ela cobre uma forma canônica, refeita por
 quem recebe (`signedData` em [signaling.go](../internal/signaling/signaling.go)):
 
@@ -87,19 +83,18 @@ mensagem não foi alterada no caminho; quem pegar o código de alguém offline c
 passar por ele. Quem pega o código de alguém offline também impede essa pessoa de se
 conectar (`ID-TAKEN`) e recebe as mensagens destinadas a ela, como o `ping` dos amigos.
 
-## Envelope
+## Conexão e envelope
 
-O servidor público **derruba a conexão** de quem envia algo diferente do que o cliente
-PeerJS oficial enviaria. Por isso toda mensagem imita uma "media connection" do PeerJS:
+O app abre um WebSocket em `/ws` com o ID e o token nos cabeçalhos `X-Id` e `X-Token`. O
+servidor responde `{"type":"OPEN"}`, `ID-TAKEN` ou um erro HTTP (400 código ou token
+inválido, 403 vindo de um site, 503 cheio). Toda mensagem tem este formato:
 
 ```json
 {
   "type": "OFFER",
   "dst": "telau-abcd2345",
   "payload": {
-    "type": "media",
     "connectionId": "mc_<código de quem transmite>",
-    "sdp": { "type": "offer", "sdp": "v=0..." },
     "t": "ping",
     "d": { "name": "Ana" }
   }
@@ -109,18 +104,19 @@ PeerJS oficial enviaria. Por isso toda mensagem imita uma "media connection" do 
 | Campo | Significado |
 |---|---|
 | `type` | `OFFER`, `ANSWER` ou `CANDIDATE` (os únicos que o servidor repassa). Mensagens de controle vão como `OFFER`. |
-| `payload.type` | sempre `"media"` (exigido pelo servidor). |
 | `payload.connectionId` | identifica **a transmissão de quem** a mensagem trata: `mc_<código do dono da transmissão>`. Necessário porque duas pessoas podem assistir uma à outra ao mesmo tempo. |
-| `payload.sdp` | obrigatório em `OFFER`/`ANSWER`. Mensagens de controle levam um SDP completo, mas sem mídia (`v`, `o`, `s` e `t`). Até a 0.8.1 era só `v=0`, que o servidor passou a recusar em 27/12/2026, derrubando a conexão. |
+| `payload.sdp` | `{ "type", "sdp" }`: só na oferta e na resposta WebRTC. |
 | `payload.t` | tipo da mensagem de controle (tabela abaixo). Ausente em `ANSWER`/`CANDIDATE`. |
 | `payload.d` | dados da mensagem de controle (JSON, opcional). |
 
 Outras regras do servidor:
 
-- O cliente manda `HEARTBEAT` a cada **2 s** (o cliente oficial usa 5 s), senão a conexão cai. O servidor não
-  responde o `HEARTBEAT`; para saber se a conexão está viva, o app manda junto um *ping* do
-  WebSocket (o servidor responde *pong*) e reconecta se passar **10 s** sem receber nada. Sem internet, tenta de novo a cada **2 s**.
-- `LEAVE` sem payload derruba a conexão — não use.
+- O servidor preenche `src` com o código de quem está conectado; o que vier na mensagem é
+  ignorado. Tipos desconhecidos também.
+- Para saber se a conexão está viva, o app manda um *ping* do WebSocket a cada **2 s** e
+  reconecta se passar **10 s** sem receber nada. Sem internet, tenta de novo a cada **2 s**.
+- Limites: 64 mil caracteres por mensagem; 400 mensagens de uma vez e 30 por segundo por
+  conexão; 100 pessoas ao todo e 10 por endereço. Passar dos dois primeiros derruba a conexão.
 - Quando o destino não está conectado, o servidor responde **`EXPIRE`** com `src` = o
   destino. O app trata isso como "essa pessoa está offline".
 
@@ -136,7 +132,7 @@ foto de perfil de quem envia (ver [Fotos de perfil](#fotos-de-perfil-depois-da-0
 | `fr-req` | hello | Pedido de amizade. Reenviado a cada ciclo de presença enquanto não for aceito (a pessoa pode estar offline). Se os dois se adicionaram, vira amizade direto. |
 | `fr-acc` | hello | Pedido aceito. |
 | `fr-del` | — | Desfez a amizade. |
-| `ping` / `pong` | hello | Presença: a cada **15 s** cada app manda `ping` aos amigos, que respondem `pong`. Um amigo sem notícias há **40 s** é mostrado como offline. O `room` informa a sala aberta (para aparecer "Entrar"); só vai quando a sala é **pública** — sala particular não é anunciada, e quem recebe ignora um `room` particular vindo de versões até a 0.2.2. |
+| `ping` / `pong` | hello + `"ask"?` | Presença: a cada **15 s** cada app manda `ping` aos amigos. Quem ainda não vê o amigo online manda `"ask": true`, e ele responde `pong`; depois bastam os pings de cada um. Um amigo sem notícias há **40 s** é mostrado como offline. O `room` informa a sala aberta (para aparecer "Entrar"); só vai quando a sala é **pública** — sala particular não é anunciada, e quem recebe ignora um `room` particular vindo de versões até a 0.2.2. |
 
 Mensagens de quem não é amigo são ignoradas (exceto `fr-req`).
 
@@ -162,7 +158,7 @@ A sala é coordenada pelo **dono**: ele mantém a lista de membros e a envia a t
 ### Fotos de perfil (depois da 0.6.1)
 
 A foto é um JPEG de no máximo 256×256 e 13 KB (a página manda 128×128, uns 2 a 8 KB). O
-servidor público derruba quem envia uma mensagem de mais de ~20 KB, e a foto vai em base64.
+limite vem do servidor antigo (~20 KB por mensagem, com a foto em base64).
 Quem recebe ainda aceita até 24 KB (o limite da 0.7.0); quem tem uma foto maior que 13 KB
 salva pela 0.7.0 não a envia e é avisado para escolher de novo.
 Ela é identificada pelo **hash**: os 16 primeiros hexadecimais do SHA-256 dos bytes. Quem
@@ -203,7 +199,7 @@ sequenceDiagram
 | `bye` | transmissor → espectador | A transmissão acabou (ou o pedido foi recusado). |
 | `focus` | espectador → transmissor | (0.8.0) `{ "on": bool, "vis"?: true }`: se a janela de quem assiste está à vista (não precisa de foco: pode estar na segunda tela). Mandado ao começar a assistir, quando o foco muda e a cada 60 s. Quem transmite usa para "Parar a transmissão sozinho → Ninguém assistindo". A 0.8.0 mandava o foco, sem `vis`: `on` falso sem `vis` conta como assistindo, assim como quem nunca mandou. |
 
-A resposta (`ANSWER`) e os candidatos ICE (`CANDIDATE`) usam os tipos próprios do PeerJS.
+A resposta (`ANSWER`) e os candidatos ICE (`CANDIDATE`) têm tipos próprios no envelope.
 Quem transmite **oferece** (é ele quem define codecs e bitrate); quem assiste responde
 pelo WebRTC do próprio WebView2.
 

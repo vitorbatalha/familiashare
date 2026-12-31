@@ -12,7 +12,7 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-// fakeServer imita o servidor PeerJS: responde OPEN e depois só lê. Com answerPings
+// fakeServer imita o servidor: responde OPEN e depois só lê. Com answerPings
 // falso, ignora os pings do WebSocket, como uma conexão que morreu sem aviso (a rede
 // caiu, o PC dormiu e o servidor já esqueceu a pessoa).
 func fakeServer(t *testing.T, answerPings bool) {

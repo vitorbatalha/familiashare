@@ -10,7 +10,7 @@ flowchart LR
         UI["ui/index.html<br/>(WebView2)"]
         Main["cmd/familiashare<br/>janela + bindings"]
         Social["internal/social<br/>amigos, salas"]
-        Sig["internal/signaling<br/>PeerJS"]
+        Sig["internal/signaling<br/>mensagens"]
         Stream["internal/stream<br/>WebRTC (Pion)"]
         Audio["internal/audio<br/>WASAPI loopback"]
         FF["internal/ffmpeg<br/>FFmpeg embutido"]
@@ -21,7 +21,7 @@ flowchart LR
     Social --> Stream
     Stream --> FF
     Stream --> Audio
-    Sig <-- "wss" --> PeerJS[("0.peerjs.com")]
+    Sig <-- "wss" --> Server[("server/<br/>Cloudflare")]
     Stream <-- "WebRTC (P2P)" --> Friends(["amigos"])
 ```
 
@@ -32,7 +32,8 @@ flowchart LR
 | [`cmd/familiashare`](../cmd/familiashare) | `main`: pasta de dados, log, janela WebView2, e as funções que a página chama (`bindings.go`). Modos de desenvolvimento (`devmodes.go`, `bench.go`). |
 | [`ui`](../ui) | A interface inteira (`index.html`), embutida no `.exe`. Também é quem **assiste** (o WebRTC do navegador recebe e decodifica o vídeo). |
 | [`internal/social`](../internal/social) | Amigos, presença, salas e quem pode assistir quem. Não sabe nada de rede: recebe mensagens e envia por uma interface (testável com uma sinalização falsa). |
-| [`internal/signaling`](../internal/signaling) | Conexão com o servidor PeerJS e o formato das mensagens ([PROTOCOL.md](PROTOCOL.md)). |
+| [`internal/signaling`](../internal/signaling) | Conexão com o servidor e o formato das mensagens ([PROTOCOL.md](PROTOCOL.md)). |
+| [`server`](../server) | O servidor de sinalização (Cloudflare Workers): só repassa mensagens entre quem está conectado. Publicação em [server/README.md](../server/README.md). |
 | [`internal/stream`](../internal/stream) | O lado de quem **transmite**: escolhe o encoder, roda o FFmpeg, e envia o vídeo/áudio por WebRTC (Pion) a cada espectador. |
 | [`internal/audio`](../internal/audio) | Captura o áudio do PC com WASAPI *process loopback*, excluindo apps escolhidos. |
 | [`internal/ffmpeg`](../internal/ffmpeg) | O FFmpeg embutido (comprimido com zstd), extraído na primeira execução. |
@@ -145,7 +146,9 @@ Coisas que custaram caro para descobrir; leia antes de mexer nessas partes.
   e o app fecha sozinho.
 - **Processos filhos.** O FFmpeg roda dentro de um *Job object* que o Windows encerra junto
   com o app, mesmo se ele fechar de repente.
-- **PeerJS** derruba quem foge do formato dele ([PROTOCOL.md](PROTOCOL.md)).
+- **Servidor de terceiros muda sem avisar.** Até a 0.8.2 o app usava o servidor público do
+  PeerJS, imitando chamadas dele. Em 27 e 30/12/2026 ele passou a recusar as nossas
+  mensagens, e ninguém conectava. Por isso existe o `server/`.
 - **H.264 na AMD sem cópia não funciona.** O `h264_amf` recusa a textura BGRA do ddagrab
   (`SubmitInput() failed with error 18`, AMF_DIRECTX_FAILED), em RX 7600 e RX 9070; o
   `av1_amf` e o `hevc_amf` aceitam. Nenhum conversor na GPU resolveu (`scale_d3d11`,
@@ -164,7 +167,7 @@ Coisas que custaram caro para descobrir; leia antes de mexer nessas partes.
   app só percebia pelo prazo de leitura do UDP (8 s), e quem assistia ficava 8 s com a
   imagem parada; agora a porta é fechada quando o processo termina (~0,2 s), e o mesmo
   pipeline é tentado de novo por ~5 s enquanto a tela termina de trocar de modo.
-- **Conexão zumbi com o PeerJS.** Depois de a rede cair ou o PC dormir, o WebSocket pode
+- **Conexão zumbi com o servidor.** Depois de a rede cair ou o PC dormir, o WebSocket pode
   continuar parecendo aberto sem entregar nada: a pessoa some para os amigos e eles para
   ela, sem aviso. Por isso há prazo de leitura renovado por *ping/pong* e a conexão é
   refeita quando o relógio pula (volta da suspensão).

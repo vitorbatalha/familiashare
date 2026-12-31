@@ -1,4 +1,4 @@
-// Package signaling conecta o app ao servidor público de sinalização do PeerJS.
+// Package signaling conecta o app ao servidor de sinalização do familiashare (server/).
 //
 // Cada pessoa fica conectada com um ID permanente (o código de amigo, com o prefixo
 // "telau-") enquanto o app está aberto. Por essa conexão passam presença, pedidos de
@@ -7,6 +7,7 @@
 package signaling
 
 import (
+	"cmp"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
@@ -15,6 +16,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -24,7 +27,9 @@ import (
 )
 
 const (
-	defaultServer = "wss://0.peerjs.com/peerjs"
+	// defaultServer é o servidor próprio (server/). Até a 0.8.2 era o servidor público do
+	// PeerJS, que em 30/12/2026 passou a recusar o app.
+	defaultServer = "wss://familiashare.familiashare-servidor.workers.dev/ws"
 	// Prefix vai na frente do código de amigo para formar o ID no servidor.
 	// Mantido desde a primeira versão ("tela"): mudar quebraria a comunicação
 	// com quem ainda não atualizou.
@@ -36,17 +41,13 @@ var (
 	errTakenOver = errors.New("o mesmo código conectou em outro lugar (ID-TAKEOVER)")
 )
 
-// wireMsg é o envelope do servidor PeerJS.
+// wireMsg é o envelope das mensagens que passam pelo servidor.
 type wireMsg struct {
 	Type    string          `json:"type"`
 	Src     string          `json:"src,omitempty"`
 	Dst     string          `json:"dst,omitempty"`
 	Payload json.RawMessage `json:"payload,omitempty"`
 }
-
-// O servidor público do PeerJS valida o formato e DERRUBA a conexão de quem envia algo
-// diferente do que a biblioteca PeerJS envia. Por isso toda mensagem imita uma
-// "media connection" do PeerJS (sdp + type + connectionId); o nosso dado vai em t/d.
 
 // SDP é o campo sdp de uma oferta ou resposta.
 type SDP struct {
@@ -58,18 +59,12 @@ type SDP struct {
 type Payload struct {
 	SDP          *SDP                     `json:"sdp,omitempty"`
 	Candidate    *webrtc.ICECandidateInit `json:"candidate,omitempty"`
-	Type         string                   `json:"type"`
 	ConnectionID string                   `json:"connectionId"`
 	T            string                   `json:"t,omitempty"` // tipo da nossa mensagem (ping, join, room...)
 	D            json.RawMessage          `json:"d,omitempty"` // dados da nossa mensagem
 	K            string                   `json:"k,omitempty"` // chave pública de quem enviou (base64)
 	S            string                   `json:"s,omitempty"` // assinatura da mensagem (ver signedData)
 }
-
-// emptySDP é o SDP das mensagens de controle: completo (v, o, s e t são obrigatórios, RFC
-// 8866), mas sem mídia nenhuma. Até a 0.8.1 era só "v=0", e em 27/12/2026 o servidor passou
-// a derrubar quem manda SDP incompleto: ninguém mais ficava online.
-const emptySDP = "v=0\r\no=- 0 0 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\n"
 
 // Message é uma mensagem recebida, já com o código (sem prefixo) de quem enviou.
 type Message struct {
@@ -84,11 +79,11 @@ type Message struct {
 
 /* ---------- Assinatura ---------- */
 
-// O servidor PeerJS entrega a mensagem ao dono do ID de destino, mas qualquer um pode
+// O servidor entrega a mensagem ao dono do ID de destino, mas qualquer um pode
 // pegar o ID de quem está offline. A assinatura prova que a mensagem veio de quem tem a
 // chave privada daquele código.
 //
-// O servidor (Node.js) relê e reescreve o JSON, então a assinatura não pode depender
+// O servidor (JavaScript) relê e reescreve o JSON, então a assinatura não pode depender
 // dos bytes exatos: assina-se uma forma canônica (signedData), refeita por quem recebe.
 
 const sigContext = "familiashare-assinatura-v1\n"
@@ -153,9 +148,10 @@ func verify(kind, src, dst string, p Payload) (key string, ok bool) {
 
 // variáveis (e não constantes) só para os testes poderem encurtar os prazos
 var (
-	server = defaultServer
-	// heartbeatEvery: a cada batida vai o HEARTBEAT do PeerJS e um ping do WebSocket
-	// (o servidor responde com pong em menos de um segundo).
+	// FAMILIASHARE_SERVER troca o endereço em desenvolvimento (ver CONTRIBUTING.md)
+	server = cmp.Or(os.Getenv("FAMILIASHARE_SERVER"), defaultServer)
+	// heartbeatEvery: a cada batida vai um ping do WebSocket (o servidor responde com pong
+	// em menos de um segundo).
 	heartbeatEvery = 2 * time.Second
 	// liveTimeout é quanto tempo sem receber nada (mensagem ou pong) até a conexão ser
 	// dada como morta. Sem isso, uma conexão que morreu sem aviso (a rede caiu, o PC
@@ -197,7 +193,7 @@ func randToken(n int) string {
 // stableToken é o token desta instalação no servidor, derivado da chave privada (sem
 // revelá-la). O servidor só devolve o ID a quem conecta com o mesmo token; com token
 // novo a cada conexão, depois de uma queda que o servidor não percebeu ele respondia
-// ID-TAKEN por 60–90 s (até dar a conexão velha como morta), e a pessoa ficava offline
+// ID-TAKEN (até dar a conexão velha como morta), e a pessoa ficava offline
 // para todos. Com o mesmo token, o servidor passa o ID para a conexão nova na hora
 // (e manda ID-TAKEOVER para a velha) — inclusive depois de reabrir o app.
 func stableToken(key ed25519.PrivateKey) string {
@@ -214,10 +210,12 @@ func stableToken(key ed25519.PrivateKey) string {
 }
 
 func dial(id, token string) (*conn, error) {
-	url := fmt.Sprintf("%s?key=peerjs&id=%s&token=%s&version=1.5.4", server, id, token)
 	d := websocket.Dialer{HandshakeTimeout: dialTimeout}
-	ws, _, err := d.Dial(url, nil)
+	ws, resp, err := d.Dial(server, http.Header{"X-Id": {id}, "X-Token": {token}})
 	if err != nil {
+		if resp != nil { // o servidor respondeu, mas não aceitou (cheio, código inválido…)
+			return nil, fmt.Errorf("servidor de sinalização: %s", resp.Status)
+		}
 		return nil, err
 	}
 	ws.SetReadDeadline(time.Now().Add(dialTimeout))
@@ -235,8 +233,7 @@ func dial(id, token string) (*conn, error) {
 		ws.Close()
 		return nil, fmt.Errorf("servidor de sinalização: %s %s", first.Type, first.Payload)
 	}
-	// O HEARTBEAT do PeerJS não tem resposta, então junto vai um ping do WebSocket, que o
-	// servidor responde com pong. Cada pong (ou mensagem) adia o prazo de leitura.
+	// O servidor responde cada ping do WebSocket com um pong. Cada pong (ou mensagem) adia o prazo de leitura.
 	live := liveTimeout
 	ws.SetReadDeadline(time.Now().Add(live))
 	ws.SetPongHandler(func(string) error { return ws.SetReadDeadline(time.Now().Add(live)) })
@@ -261,12 +258,9 @@ func (c *conn) heartbeat() {
 			return
 		}
 		last = now
-		err := c.write(wireMsg{Type: "HEARTBEAT"})
-		if err == nil {
-			c.wmu.Lock()
-			err = c.ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(5*time.Second))
-			c.wmu.Unlock()
-		}
+		c.wmu.Lock()
+		err := c.ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(5*time.Second))
+		c.wmu.Unlock()
 		if err != nil {
 			c.close(fmt.Errorf("heartbeat: %w", err))
 			return
@@ -451,10 +445,8 @@ func (n *Node) dispatch(m wireMsg) {
 	n.onMsg(in)
 }
 
-// build monta o envelope no formato que o servidor PeerJS aceita (ver PROTOCOL.md),
-// assinado com key.
+// build monta o envelope de uma mensagem, assinado com key (ver PROTOCOL.md).
 func build(me string, key ed25519.PrivateKey, kind, dst string, p Payload) wireMsg {
-	p.Type = "media"
 	if p.ConnectionID == "" {
 		p.ConnectionID = "mc_" + me
 	}
@@ -475,7 +467,7 @@ func (n *Node) send(kind, dst string, p Payload) error {
 
 // controlPayload é uma mensagem de controle: t (tipo) e d (dados opcionais).
 func controlPayload(t string, d any) Payload {
-	p := Payload{SDP: &SDP{"offer", emptySDP}, T: t}
+	p := Payload{T: t}
 	if d != nil {
 		p.D, _ = json.Marshal(d)
 	}
