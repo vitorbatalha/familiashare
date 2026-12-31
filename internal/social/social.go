@@ -3,7 +3,7 @@
 // Cada pessoa fica conectada ao servidor de sinalização com o seu código de amigo.
 //   - Amizade: A envia "fr-req" para o código de B; B aceita ("fr-acc"); os dois guardam.
 //   - Presença: a cada 15 s cada um manda "ping" (com a sala em que está) aos amigos,
-//     que respondem "pong". Mensagem para quem está offline volta como EXPIRE.
+//     que respondem "pong" se quem mandou ainda não os vê online. Mensagem para quem está offline volta como EXPIRE.
 //   - Sala: o dono coordena. Recebe "join", decide (pública = amigos do dono entram;
 //     particular = só convidados), e manda o estado ("room") a todos os membros.
 //   - Transmissão: qualquer membro transmite; quem quer assistir manda "watch" direto
@@ -253,7 +253,8 @@ func (a *Service) myRoomInfo() *RoomInfo { // com a.mu travado
 type hello struct {
 	Name string    `json:"name"`
 	Room *RoomInfo `json:"room,omitempty"`
-	Av   string    `json:"av,omitempty"` // hash da foto de perfil (depois da 0.6.1)
+	Av   string    `json:"av,omitempty"`  // hash da foto de perfil (depois da 0.6.1)
+	Ask  bool      `json:"ask,omitempty"` // no ping: quem envia ainda não sabe se o amigo está online, e quer um pong
 }
 
 // helloLocked é a apresentação desta pessoa: nome, sala pública e foto.
@@ -266,9 +267,15 @@ func (a *Service) pingAll() {
 	h := a.helloLocked()
 	friends := slices.Clone(a.cfg.Friends)
 	pending := slices.Clone(a.cfg.Pending)
+	ask := map[string]bool{} // quem já vejo online me manda os próprios pings: não precisa responder
+	for _, f := range friends {
+		ask[f.Code] = time.Since(a.lastSeen[f.Code]) >= onlineTimeout
+	}
 	a.mu.Unlock()
 	for _, f := range friends {
-		a.net.Send(f.Code, "ping", h)
+		p := h
+		p.Ask = ask[f.Code]
+		a.net.Send(f.Code, "ping", p)
 	}
 	for _, code := range pending { // reenvia até a pessoa ficar online e aceitar
 		a.net.Send(code, "fr-req", h)
@@ -483,7 +490,7 @@ func (a *Service) onControl(src, t string, d json.RawMessage) {
 			}
 			a.friendAt[src] = h.Room
 			a.renameFriendLocked(src, h.Name)
-			if t == "ping" {
+			if t == "ping" && h.Ask {
 				reply = a.sendLater(src, "pong", a.helloLocked())
 			}
 		}

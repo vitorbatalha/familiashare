@@ -2,7 +2,7 @@
 //
 // Este arquivo só liga as peças (ver docs/ARCHITECTURE.md):
 //
-//	janela (WebView2) ⇄ bindings.go ⇄ social.Service ⇄ signaling.Node (PeerJS)
+//	janela (WebView2) ⇄ bindings.go ⇄ social.Service ⇄ signaling.Node (server/)
 //	                                        ↓
 //	                                   stream.Host → FFmpeg (captura + encoder) → WebRTC
 //

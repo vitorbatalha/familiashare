@@ -9,13 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pion/sdp/v3"
 	"github.com/pion/webrtc/v4"
 )
-
-// O servidor público do PeerJS derruba a conexão de quem envia mensagens fora do
-// formato da biblioteca PeerJS. Estes testes garantem que tudo que o app envia
-// imita esse formato (ver docs/PROTOCOL.md).
 
 func decode(t *testing.T, m wireMsg) map[string]any {
 	t.Helper()
@@ -26,7 +21,7 @@ func decode(t *testing.T, m wireMsg) map[string]any {
 	return p
 }
 
-func requireMediaShape(t *testing.T, m wireMsg, wantKind string) map[string]any {
+func requireEnvelope(t *testing.T, m wireMsg, wantKind string) map[string]any {
 	t.Helper()
 	if m.Type != wantKind {
 		t.Fatalf("type = %q, quero %q", m.Type, wantKind)
@@ -35,11 +30,8 @@ func requireMediaShape(t *testing.T, m wireMsg, wantKind string) map[string]any 
 		t.Fatalf("dst = %q, quero o código com o prefixo %q", m.Dst, Prefix)
 	}
 	p := decode(t, m)
-	if p["type"] != "media" {
-		t.Errorf(`payload.type = %v, o servidor exige "media"`, p["type"])
-	}
 	if cid, _ := p["connectionId"].(string); cid == "" {
-		t.Errorf("payload sem connectionId (o servidor exige)")
+		t.Errorf("payload sem connectionId")
 	}
 	return p
 }
@@ -48,17 +40,16 @@ func requireSDP(t *testing.T, p map[string]any, wantType string) {
 	t.Helper()
 	sdp, ok := p["sdp"].(map[string]any)
 	if !ok {
-		t.Fatalf("payload sem sdp (o servidor exige em OFFER/ANSWER): %v", p)
+		t.Fatalf("payload sem sdp: %v", p)
 	}
 	if sdp["type"] != wantType || sdp["sdp"] == "" {
 		t.Errorf("sdp = %v, quero type %q e sdp preenchido", sdp, wantType)
 	}
 }
 
-func TestControlMessageLooksLikePeerJSOffer(t *testing.T) {
+func TestControlMessage(t *testing.T) {
 	m := build("aaaaaaaa", nil, "OFFER", "bbbbbbbb", controlPayload("room", map[string]any{"members": []string{"x"}}))
-	p := requireMediaShape(t, m, "OFFER")
-	requireSDP(t, p, "offer")
+	p := requireEnvelope(t, m, "OFFER")
 	if p["t"] != "room" {
 		t.Errorf("t = %v, quero room", p["t"])
 	}
@@ -68,8 +59,7 @@ func TestControlMessageLooksLikePeerJSOffer(t *testing.T) {
 }
 
 func TestControlMessageWithoutData(t *testing.T) {
-	p := requireMediaShape(t, build("aaaaaaaa", nil, "OFFER", "bbbbbbbb", controlPayload("bye", nil)), "OFFER")
-	requireSDP(t, p, "offer")
+	p := requireEnvelope(t, build("aaaaaaaa", nil, "OFFER", "bbbbbbbb", controlPayload("bye", nil)), "OFFER")
 	if _, has := p["d"]; has {
 		t.Errorf("mensagem sem dados não deveria ter d: %v", p)
 	}
@@ -77,11 +67,11 @@ func TestControlMessageWithoutData(t *testing.T) {
 
 func TestAnswerAndCandidateShape(t *testing.T) {
 	ans := build("aaaaaaaa", nil, "ANSWER", "bbbbbbbb", Payload{SDP: &SDP{"answer", "v=0\r\n"}, ConnectionID: "mc_bbbbbbbb"})
-	requireSDP(t, requireMediaShape(t, ans, "ANSWER"), "answer")
+	requireSDP(t, requireEnvelope(t, ans, "ANSWER"), "answer")
 
 	c := webrtc.ICECandidateInit{Candidate: "candidate:1 1 udp 1 1.2.3.4 5 typ host"}
 	cand := build("aaaaaaaa", nil, "CANDIDATE", "bbbbbbbb", Payload{Candidate: &c, ConnectionID: "mc_aaaaaaaa"})
-	p := requireMediaShape(t, cand, "CANDIDATE")
+	p := requireEnvelope(t, cand, "CANDIDATE")
 	if _, ok := p["candidate"].(map[string]any); !ok {
 		t.Errorf("CANDIDATE sem candidate: %v", p)
 	}
@@ -109,7 +99,7 @@ func pubOf(k ed25519.PrivateKey) string {
 	return base64.StdEncoding.EncodeToString(k.Public().(ed25519.PublicKey))
 }
 
-// viaServer imita o servidor PeerJS (Node.js): ele lê o JSON e escreve de novo, com
+// viaServer imita o servidor (JavaScript): ele lê o JSON e escreve de novo, com
 // outra ordem de campos e sem os escapes de HTML que o Go usa (< etc.).
 func viaServer(t *testing.T, m wireMsg, src string) wireMsg {
 	t.Helper()
@@ -217,20 +207,10 @@ func TestExpireIsNotVerified(t *testing.T) {
 	}
 }
 
-// Regressão: em 27/12/2026 o servidor passou a derrubar quem manda SDP sem as linhas
-// obrigatórias (v, o, s, t), e ninguém mais ficava online.
-func TestControlSDPIsComplete(t *testing.T) {
-	var s sdp.SessionDescription
-	if err := s.UnmarshalString(controlPayload("ping", nil).SDP.SDP); err != nil {
-		t.Fatalf("SDP inválido: %v", err)
-	}
-	for _, l := range []string{"v=", "\r\no=", "\r\ns=", "\r\nt="} {
-		if !strings.Contains(emptySDP, l) {
-			t.Errorf("falta a linha %q", strings.TrimSpace(l))
-		}
-	}
-	if len(s.MediaDescriptions) != 0 {
-		t.Error("mensagem de controle não anuncia mídia")
+// O endereço muda com a conta da Cloudflare: não deixa lançar com o de exemplo.
+func TestServerAddressIsSet(t *testing.T) {
+	if strings.Contains(defaultServer, "EXEMPLO") {
+		t.Error("defaultServer ainda é o endereço de exemplo: ponha o do servidor publicado (server/README.md)")
 	}
 }
 

@@ -23,7 +23,7 @@ import (
 
 /* ---------- servidor falso ---------- */
 
-// bus entrega mensagens em ordem para cada destino, como o servidor PeerJS. Mensagem
+// bus entrega mensagens em ordem para cada destino, como o servidor. Mensagem
 // para quem não está conectado volta como EXPIRE para quem enviou.
 type bus struct {
 	mu    sync.Mutex
@@ -746,5 +746,30 @@ func TestAvatarTooBigIsNotSent(t *testing.T) {
 	})
 	if ana.av.AvatarHash(beto.code) != "" {
 		t.Error("a foto grande não deveria ter sido enviada")
+	}
+}
+
+// Quem acabou de abrir o app pede resposta (ask) e vê os amigos na hora; quem já se vê
+// online só troca pings, sem responder cada um (metade das mensagens no servidor).
+func TestPongOnlyWhenAsked(t *testing.T) {
+	b := newBus()
+	ana, beto := join(b, "Ana", "anaaaaaa"), join(b, "Beto", "betoooo2")
+	befriend(t, ana, beto)
+	seen := func(p *person, code string) time.Time {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		return p.lastSeen[code]
+	}
+	ana.mu.Lock()
+	delete(ana.lastSeen, beto.code) // como quem acabou de abrir
+	ana.mu.Unlock()
+	ana.pingAll()
+	eventually(t, "Beto responde e a Ana o vê online", func() bool { return !seen(ana, beto.code).IsZero() })
+	time.Sleep(50 * time.Millisecond)
+	last := seen(ana, beto.code)
+	ana.pingAll()
+	time.Sleep(100 * time.Millisecond)
+	if !seen(ana, beto.code).Equal(last) {
+		t.Error("com o Beto já online, o ping não deveria pedir resposta")
 	}
 }
